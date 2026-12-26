@@ -3,5 +3,8 @@
   "lint": {
     "*": true
   },
-  "lintErrors": false
+  "lintErrors": false,
+  "aliases": {
+    "lune": "~/.lune/.typedefs/0.11.2/"
+  }
 }
