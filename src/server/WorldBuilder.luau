@@ -21,7 +21,7 @@ type GeneratedWorld = Types.GeneratedWorld
 local WorldBuilder = {}
 
 local WALL_THICKNESS = 1.5
-local PORTAL_HALF_OPENING = 5.5
+local PILASTER_WIDTH = 3.6
 
 local function makePart(
 	name: string,
@@ -133,11 +133,10 @@ local function buildWallFace(
 		)
 		slab:SetAttribute("ClaimableSurface", isWalkableFloor)
 		if isWalkableFloor then
-			-- Inlaid architectural brass/cobalt/copper trim framing walkable gravity planes
 			local trim = makePart(
 				`Trim_{faceAxis}`,
-				Vector3.new(cellSize - 4, cellSize - 4, 0.25),
-				baseCF * CFrame.new(0, 0, -WALL_THICKNESS * 0.5 - 0.05),
+				Vector3.new(cellSize - 6, cellSize - 6, 0.2),
+				baseCF * CFrame.new(0, 0, -WALL_THICKNESS * 0.5 - 0.04),
 				RobloxAdapter.axisAccentColor(faceAxis),
 				Enum.Material.Metal,
 				roomFolder
@@ -145,72 +144,79 @@ local function buildWallFace(
 			trim.CanCollide = false
 		end
 	else
-		-- Build open Escher portal archway with 4 surrounding lintels so doorway is clear!
-		local sideWidth = math.max(2.0, (cellSize - PORTAL_HALF_OPENING * 2) * 0.5)
-		local sideOffset = PORTAL_HALF_OPENING + sideWidth * 0.5
+		-- Flush Escher gallery archway: floors/walls/ceilings run seamlessly across threshold with 0 lip!
+		-- Frame only the outer wall thickness + clean corner stone pilasters so center 34+ studs stay wide open.
+		local innerSpan = cellSize - WALL_THICKNESS * 2
+		local pilasterOffset = innerSpan * 0.5 - PILASTER_WIDTH * 0.5
 
-		local leftPillar = makePart(
-			`PortalLeft_{faceAxis}`,
-			Vector3.new(sideWidth, cellSize, WALL_THICKNESS),
-			baseCF * CFrame.new(-sideOffset, 0, 0),
+		for _, sx in { -1, 1 } do
+			for _, sy in { -1, 1 } do
+				local cornerPilaster = makePart(
+					`PortalPilaster_{faceAxis}`,
+					Vector3.new(PILASTER_WIDTH, PILASTER_WIDTH, WALL_THICKNESS + 0.6),
+					baseCF * CFrame.new(sx * pilasterOffset, sy * pilasterOffset, 0),
+					surfaceColor,
+					surfaceMat,
+					roomFolder
+				)
+				cornerPilaster:SetAttribute("ClaimableSurface", isWalkableFloor)
+			end
+		end
+
+		-- Flush outer perimeter seal matching wall thickness so outer seams never show gaps
+		local edgeOffset = halfCell - WALL_THICKNESS * 0.5
+		makePart(
+			`PortalEdgeL_{faceAxis}`,
+			Vector3.new(WALL_THICKNESS, cellSize, WALL_THICKNESS),
+			baseCF * CFrame.new(-edgeOffset, 0, 0),
 			surfaceColor,
 			surfaceMat,
 			roomFolder
 		)
-		leftPillar:SetAttribute("ClaimableSurface", isWalkableFloor)
-
-		local rightPillar = makePart(
-			`PortalRight_{faceAxis}`,
-			Vector3.new(sideWidth, cellSize, WALL_THICKNESS),
-			baseCF * CFrame.new(sideOffset, 0, 0),
+		makePart(
+			`PortalEdgeR_{faceAxis}`,
+			Vector3.new(WALL_THICKNESS, cellSize, WALL_THICKNESS),
+			baseCF * CFrame.new(edgeOffset, 0, 0),
 			surfaceColor,
 			surfaceMat,
 			roomFolder
 		)
-		rightPillar:SetAttribute("ClaimableSurface", isWalkableFloor)
-
-		-- Bottom sill sits flush with the socket's local floor so walking through is seamless
-		local topHeight = math.max(2.0, (cellSize - PORTAL_HALF_OPENING * 2) * 0.5)
-		local topOffset = PORTAL_HALF_OPENING + topHeight * 0.5
-
-		local topLintel = makePart(
-			`PortalTop_{faceAxis}`,
-			Vector3.new(PORTAL_HALF_OPENING * 2, topHeight, WALL_THICKNESS),
-			baseCF * CFrame.new(0, topOffset, 0),
+		makePart(
+			`PortalEdgeT_{faceAxis}`,
+			Vector3.new(innerSpan, WALL_THICKNESS, WALL_THICKNESS),
+			baseCF * CFrame.new(0, edgeOffset, 0),
 			surfaceColor,
 			surfaceMat,
 			roomFolder
 		)
-		topLintel:SetAttribute("ClaimableSurface", isWalkableFloor)
-
-		local bottomSill = makePart(
-			`PortalBottom_{faceAxis}`,
-			Vector3.new(PORTAL_HALF_OPENING * 2, topHeight, WALL_THICKNESS),
-			baseCF * CFrame.new(0, -topOffset, 0),
+		local floorStrip = makePart(
+			`PortalEdgeB_{faceAxis}`,
+			Vector3.new(innerSpan, WALL_THICKNESS, WALL_THICKNESS),
+			baseCF * CFrame.new(0, -edgeOffset, 0),
 			RobloxAdapter.axisSurfaceColor(connectedSocket.localDown),
 			Enum.Material.Limestone,
 			roomFolder
 		)
-		bottomSill:SetAttribute("TargetDownAxis", connectedSocket.localDown)
-		bottomSill:SetAttribute("ClaimableSurface", true)
+		floorStrip:SetAttribute("ClaimableSurface", true)
 
-		-- Glowing portal arch keystone accent indicating this threshold's Down direction
-		local archFrame = makePart(
+		-- Thin recessed keystone arch bar overhead indicating this gallery's local Down
+		local keystone = makePart(
 			`PortalKeystone_{faceAxis}`,
-			Vector3.new(PORTAL_HALF_OPENING * 2 + 1.2, 0.9, WALL_THICKNESS + 0.5),
-			baseCF * CFrame.new(0, PORTAL_HALF_OPENING + 0.45, 0),
+			Vector3.new(innerSpan - PILASTER_WIDTH * 2, 0.7, 0.8),
+			baseCF * CFrame.new(0, innerSpan * 0.5 - 0.35, 0),
 			RobloxAdapter.axisAccentColor(connectedSocket.localDown),
 			Enum.Material.Neon,
 			roomFolder
 		)
-		archFrame.CanCollide = false
+		keystone.CanCollide = false
 	end
 end
 
--- Build a smooth 90-degree folded Escher corner staircase bridging inner floor d1 to wall/ceiling d2!
-local function buildQuarterEscherStair(
+-- Corner-Tangent Concave Fillet Ramp: tucked neatly into the room corner/edge, tangent to both d1 and d2,
+-- with continuous StepDownVector on every step so the 45-degree halfway section firmly grabs the player!
+local function buildCornerFilletRamp(
 	parent: Instance,
-	anchorCenter: Vec3,
+	roomCenter: Vec3,
 	d1: UnitAxis,
 	d2: UnitAxis,
 	lateralOffset: number,
@@ -220,143 +226,131 @@ local function buildQuarterEscherStair(
 	local v1 = GravityMath.axisToVec3(d1)
 	local v2 = GravityMath.axisToVec3(d2)
 	local lateral = GravityMath.normalize(GravityMath.cross(v1, v2))
-	local baseOrigin = GravityMath.add(anchorCenter, GravityMath.scale(lateral, lateralOffset))
+	local baseOrigin = GravityMath.add(roomCenter, GravityMath.scale(lateral, lateralOffset))
 
-	local maxExt = math.max(extent1, extent2)
-	local numSteps = if maxExt > 20 then 13 else 8
-	local arcLengthApprox = 0.5 * math.pi * (extent1 + extent2) * 0.5
-	local treadDepth = (arcLengthApprox / numSteps) + 1.6
+	local maxTargetR = if math.max(extent1, extent2) > 30 then 19.0 else 13.5
+	local radius = math.min(maxTargetR, math.min(extent1 - 2.0, extent2 - 2.0))
+	radius = math.max(radius, 8.0)
+
+	-- Center of curvature tangent to floor d1 (+extent1*v1) and wall d2 (+extent2*v2)
+	local arcOrigin = GravityMath.add(
+		baseOrigin,
+		GravityMath.add(
+			GravityMath.scale(v1, extent1 - radius),
+			GravityMath.scale(v2, extent2 - radius)
+		)
+	)
+
+	local numSteps = if radius > 16 then 16 else 12
+	local arcLen = 0.5 * math.pi * radius
+	local treadDepth = (arcLen / numSteps) + 1.15
+	local treadThickness = 1.0
 
 	for stepIdx = 1, numSteps do
-		local t = 0.06 + 0.88 * ((stepIdx - 1) / math.max(1, numSteps - 1))
+		local t = (stepIdx - 0.5) / numSteps
 		local theta = t * (math.pi * 0.5)
 
-		local stepPos = GravityMath.add(
-			baseOrigin,
+		-- Outward radial vector from arcOrigin toward corner
+		local stepDown = GravityMath.normalize(
 			GravityMath.add(
-				GravityMath.scale(v1, extent1 * math.cos(theta)),
-				GravityMath.scale(v2, extent2 * math.sin(theta))
+				GravityMath.scale(v1, math.cos(theta)),
+				GravityMath.scale(v2, math.sin(theta))
 			)
 		)
+		local stepUp = GravityMath.scale(stepDown, -1)
 		local tangent = GravityMath.normalize(
 			GravityMath.add(
-				GravityMath.scale(v1, -extent1 * math.sin(theta)),
-				GravityMath.scale(v2, extent2 * math.cos(theta))
+				GravityMath.scale(v1, -math.sin(theta)),
+				GravityMath.scale(v2, math.cos(theta))
 			)
 		)
-		local stepUp = GravityMath.normalize(GravityMath.cross(tangent, lateral))
-		-- Ensure stepUp points inward toward the room center (opposite the corner outward diagonal)
-		local inwardGuess = GravityMath.scale(GravityMath.add(v1, v2), -1)
-		if GravityMath.dot(stepUp, inwardGuess) < 0 then
-			stepUp = GravityMath.scale(stepUp, -1)
-		end
+
+		-- Offset by +treadThickness*0.5 along stepDown so top walking face of tread sits flush at radius!
+		local surfacePos = GravityMath.add(arcOrigin, GravityMath.scale(stepDown, radius))
+		local partCenter =
+			GravityMath.add(surfacePos, GravityMath.scale(stepDown, treadThickness * 0.42))
 
 		local stepBasis: Basis3 = {
 			right = lateral,
 			up = stepUp,
-			back = GravityMath.normalize(GravityMath.cross(lateral, stepUp)),
+			back = GravityMath.scale(tangent, -1),
 		}
 
-		local targetDown: UnitAxis? = nil
-		if stepIdx <= 2 then
-			targetDown = d1
-		elseif stepIdx >= numSteps - 1 then
-			targetDown = d2
-		end
-
-		local stepColor = if stepIdx <= math.floor(numSteps * 0.35)
+		local targetDown: UnitAxis = if t < 0.5 then d1 else d2
+		local stepColor = if t < 0.36
 			then RobloxAdapter.axisSurfaceColor(d1)
-			elseif stepIdx >= math.ceil(numSteps * 0.68) then RobloxAdapter.axisSurfaceColor(
-				d2
-			)
+			elseif t > 0.64 then RobloxAdapter.axisSurfaceColor(d2)
 			else RobloxAdapter.axisAccentColor(d2)
 
 		local stepPart = makePart(
 			`EscherStep_{d1}_{d2}_{stepIdx}`,
-			Vector3.new(7.4, 1.35, treadDepth),
-			RobloxAdapter.toCFrame(stepPos, stepBasis),
+			Vector3.new(7.0, treadThickness, treadDepth),
+			RobloxAdapter.toCFrame(partCenter, stepBasis),
 			stepColor,
 			Enum.Material.Marble,
 			parent
 		)
 		stepPart:SetAttribute("ClaimableSurface", true)
-		if targetDown ~= nil then
-			stepPart:SetAttribute("TargetDownAxis", targetDown)
-		end
+		stepPart:SetAttribute("StepDownVector", RobloxAdapter.toVector3(stepDown))
+		stepPart:SetAttribute("TargetDownAxis", targetDown)
 	end
 end
 
-local function buildPlumbBobTellTale(parent: Instance, origin: Vec3, downAxis: UnitAxis)
-	local downVec = GravityMath.axisToVec3(downAxis)
-	local orthos = GravityMath.getOrthogonalAxes(downAxis)
-	local forward = GravityMath.axisToVec3(orthos[1])
-	local basis = GravityMath.basisFromUpAndForward(GravityMath.scale(downVec, -1), forward)
+local function buildAmbientRoomLantern(parent: Instance, center: Vec3, primaryDown: UnitAxis)
+	local downVec = GravityMath.axisToVec3(primaryDown)
+	local accent = RobloxAdapter.axisAccentColor(primaryDown)
 
-	local rodCenter = GravityMath.add(origin, GravityMath.scale(downVec, 2.2))
-	local rod = makePart(
-		`PlumbRod_{downAxis}`,
-		Vector3.new(0.22, 4.4, 0.22),
-		RobloxAdapter.toCFrame(rodCenter, basis),
-		Color3.fromRGB(184, 152, 86),
-		Enum.Material.Metal,
-		parent
-	)
-	rod.CanCollide = false
-
-	local bobCenter = GravityMath.add(origin, GravityMath.scale(downVec, 4.7))
-	local accent = RobloxAdapter.axisAccentColor(downAxis)
-	local bob = makePart(
-		`PlumbBob_{downAxis}`,
-		Vector3.new(1.1, 1.4, 1.1),
-		RobloxAdapter.toCFrame(bobCenter, basis),
+	local crystal = makePart(
+		"GravityLantern",
+		Vector3.new(0.85, 0.85, 0.85),
+		CFrame.new(RobloxAdapter.toVector3(center)),
 		accent,
 		Enum.Material.Neon,
 		parent
 	)
-	bob.Shape = Enum.PartType.Ball
-	bob.CanCollide = false
+	crystal.Shape = Enum.PartType.Ball
+	crystal.Transparency = 0.2
+	crystal.CanCollide = false
 
-	-- Warm lantern illumination so inverted (+Y) and wall-aligned surfaces stay readable
 	local lantern = Instance.new("PointLight")
-	lantern.Name = "PlumbLantern"
+	lantern.Name = "RoomLanternLight"
 	lantern.Color = accent
-	lantern.Brightness = 1.25
-	lantern.Range = 34
+	lantern.Brightness = 1.35
+	lantern.Range = 54
 	lantern.Shadows = false
-	lantern.Parent = bob
+	lantern.Parent = crystal
 
-	-- Passive dust motes drifting along this zone's local GravityDir
 	local motes = Instance.new("ParticleEmitter")
 	motes.Name = "GravityDustMotes"
 	motes.Color = ColorSequence.new(accent)
 	motes.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.14),
-		NumberSequenceKeypoint.new(0.5, 0.22),
-		NumberSequenceKeypoint.new(1, 0.06),
+		NumberSequenceKeypoint.new(0, 0.12),
+		NumberSequenceKeypoint.new(0.5, 0.18),
+		NumberSequenceKeypoint.new(1, 0.05),
 	})
 	motes.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.55),
-		NumberSequenceKeypoint.new(0.5, 0.25),
+		NumberSequenceKeypoint.new(0, 0.6),
+		NumberSequenceKeypoint.new(0.5, 0.3),
 		NumberSequenceKeypoint.new(1, 1.0),
 	})
-	motes.Lifetime = NumberRange.new(2.2, 3.4)
-	motes.Rate = 5
-	motes.Speed = NumberRange.new(0.4, 1.1)
+	motes.Lifetime = NumberRange.new(2.4, 3.6)
+	motes.Rate = 4
+	motes.Speed = NumberRange.new(0.3, 0.9)
 	motes.SpreadAngle = Vector2.new(180, 180)
 	motes.Acceleration = RobloxAdapter.toVector3(GravityMath.scale(downVec, 2.8))
-	motes.Parent = bob
+	motes.Parent = crystal
 end
 
-local function buildStealthColonnades(
+local function buildAtriumColonnades(
 	parent: Instance,
 	room: PlacedRoom,
 	center: Vec3,
 	cellSize: number
 )
-	if room.category ~= "Atrium" and room.category ~= "Vault" then
+	if room.category ~= "Atrium" then
 		return
 	end
-	local span = if room.category == "Atrium" then cellSize * 0.48 else cellSize * 0.34
+	local span = cellSize * 0.56
 	for idx, wd in room.walkableDowns do
 		local downVec = GravityMath.axisToVec3(wd)
 		local upVec = GravityMath.scale(downVec, -1)
@@ -366,13 +360,13 @@ local function buildStealthColonnades(
 		local pillarBase = GravityMath.add(
 			center,
 			GravityMath.add(
-				GravityMath.scale(downVec, span * 0.65),
-				GravityMath.scale(latVec, span * 0.55)
+				GravityMath.scale(downVec, span * 0.72),
+				GravityMath.scale(latVec, span * 0.45)
 			)
 		)
 		local pillar = makePart(
 			`Colonnade_{wd}_{idx}`,
-			Vector3.new(2.6, 8.5, 2.6),
+			Vector3.new(3.2, 11.0, 3.2),
 			RobloxAdapter.toCFrame(pillarBase, basis),
 			RobloxAdapter.axisSurfaceColor(wd),
 			Enum.Material.Limestone,
@@ -380,14 +374,6 @@ local function buildStealthColonnades(
 		)
 		pillar:SetAttribute("ClaimableSurface", true)
 	end
-end
-
-local function configureEscherLighting()
-	Lighting.Ambient = Color3.fromRGB(128, 124, 116)
-	Lighting.OutdoorAmbient = Color3.fromRGB(142, 136, 126)
-	Lighting.Brightness = 1.8
-	Lighting.ColorShift_Top = Color3.fromRGB(245, 232, 204)
-	Lighting.ColorShift_Bottom = Color3.fromRGB(168, 182, 204)
 end
 
 local function buildAtriumLandmark(parent: Instance, center: Vec3, kind: Types.LandmarkKind)
@@ -399,7 +385,7 @@ local function buildAtriumLandmark(parent: Instance, center: Vec3, kind: Types.L
 		for i = 1, 3 do
 			local ring = makePart(
 				`AstrolabeRing_{i}`,
-				Vector3.new(12 - i * 1.6, 0.9, 12 - i * 1.6),
+				Vector3.new(15 - i * 2.0, 1.0, 15 - i * 2.0),
 				CFrame.new(c) * CFrame.Angles(math.rad(i * 52), math.rad(i * 37), 0),
 				Color3.fromRGB(217, 177, 89),
 				Enum.Material.Metal,
@@ -409,7 +395,7 @@ local function buildAtriumLandmark(parent: Instance, center: Vec3, kind: Types.L
 		end
 		local core = makePart(
 			"AstrolabeCore",
-			Vector3.new(3.2, 3.2, 3.2),
+			Vector3.new(3.6, 3.6, 3.6),
 			CFrame.new(c),
 			Color3.fromRGB(255, 224, 140),
 			Enum.Material.Neon,
@@ -419,9 +405,9 @@ local function buildAtriumLandmark(parent: Instance, center: Vec3, kind: Types.L
 		core.CanCollide = false
 	elseif kind == "Tribar" then
 		local armOffsets = {
-			{ pos = Vector3.new(0, 3.5, 0), size = Vector3.new(9, 1.8, 1.8) },
-			{ pos = Vector3.new(3.6, 0, 0), size = Vector3.new(1.8, 9, 1.8) },
-			{ pos = Vector3.new(0, -3.5, 3.6), size = Vector3.new(1.8, 1.8, 9) },
+			{ pos = Vector3.new(0, 4.5, 0), size = Vector3.new(11, 2.0, 2.0) },
+			{ pos = Vector3.new(4.5, 0, 0), size = Vector3.new(2.0, 11, 2.0) },
+			{ pos = Vector3.new(0, -4.5, 4.5), size = Vector3.new(2.0, 2.0, 11) },
 		}
 		for idx, arm in armOffsets do
 			makePart(
@@ -436,7 +422,7 @@ local function buildAtriumLandmark(parent: Instance, center: Vec3, kind: Types.L
 	elseif kind == "Sundial" then
 		makePart(
 			"SundialGnomon",
-			Vector3.new(1.4, 11.0, 4.2),
+			Vector3.new(1.6, 13.0, 4.8),
 			CFrame.new(c) * CFrame.Angles(0, 0, math.rad(28)),
 			Color3.fromRGB(205, 162, 84),
 			Enum.Material.Metal,
@@ -445,13 +431,25 @@ local function buildAtriumLandmark(parent: Instance, center: Vec3, kind: Types.L
 	else
 		makePart(
 			"BelltowerSpire",
-			Vector3.new(3.0, 13.0, 3.0),
+			Vector3.new(3.4, 15.0, 3.4),
 			CFrame.new(c),
 			Color3.fromRGB(128, 146, 168),
 			Enum.Material.Slate,
 			parent
 		)
 	end
+end
+
+local function configureEscherLighting()
+	Lighting.Ambient = Color3.fromRGB(128, 124, 116)
+	Lighting.OutdoorAmbient = Color3.fromRGB(142, 136, 126)
+	Lighting.Brightness = 1.8
+	Lighting.ColorShift_Top = Color3.fromRGB(245, 232, 204)
+	Lighting.ColorShift_Bottom = Color3.fromRGB(168, 182, 204)
+end
+
+local function rampPairKey(a: UnitAxis, b: UnitAxis): string
+	return if a < b then `{a}:{b}` else `{b}:{a}`
 end
 
 function WorldBuilder.buildWorld(world: GeneratedWorld): Folder
@@ -469,10 +467,6 @@ function WorldBuilder.buildWorld(world: GeneratedWorld): Folder
 	local roomsFolder = Instance.new("Folder")
 	roomsFolder.Name = "Rooms"
 	roomsFolder.Parent = rootFolder
-
-	local connectorsFolder = Instance.new("Folder")
-	connectorsFolder.Name = "Connectors"
-	connectorsFolder.Parent = rootFolder
 
 	local coinsFolder = Instance.new("Folder")
 	coinsFolder.Name = "Coins"
@@ -503,6 +497,41 @@ function WorldBuilder.buildWorld(world: GeneratedWorld): Folder
 	wardensFolder.Parent = rootFolder
 
 	local cellSize = world.cellSize
+	local roomFoldersById: { [number]: Folder } = {}
+	local roomCentersById: { [number]: Vec3 } = {}
+	local builtRampsByRoom: { [number]: { [string]: boolean } } = {}
+
+	local function addRoomRampPair(room: PlacedRoom, d1: UnitAxis, d2: UnitAxis, sideSign: number)
+		local roomFolder = roomFoldersById[room.id]
+		local roomCenter = roomCentersById[room.id]
+		local seen = builtRampsByRoom[room.id]
+		if not roomFolder or not roomCenter or not seen or d1 == d2 then
+			return
+		end
+
+		if GravityMath.areOrthogonalAxes(d1, d2) then
+			local pk = rampPairKey(d1, d2)
+			if seen[pk] then
+				return
+			end
+			seen[pk] = true
+
+			local v1 = GravityMath.axisToVec3(d1)
+			local v2 = GravityMath.axisToVec3(d2)
+			local latAxis = GravityMath.snapToUnitAxis(GravityMath.cross(v1, v2))
+			local latExtent = StateGraph.innerHalfExtentAlong(room, latAxis, cellSize)
+			local ext1 = StateGraph.innerHalfExtentAlong(room, d1, cellSize)
+			local ext2 = StateGraph.innerHalfExtentAlong(room, d2, cellSize)
+			-- Tuck ramp flush against the side wall so room center & portals remain completely open
+			local tuckedLateral = sideSign * math.max(0, latExtent - 5.2)
+			buildCornerFilletRamp(roomFolder, roomCenter, d1, d2, tuckedLateral, ext1, ext2)
+		else
+			-- 180-degree inversion: two corner-tucked 90-degree quarter-fillets via an orthogonal wall
+			local midAxis = GravityMath.getOrthogonalAxes(d1)[1]
+			addRoomRampPair(room, d1, midAxis, -1)
+			addRoomRampPair(room, midAxis, d2, 1)
+		end
+	end
 
 	for _, room in world.rooms do
 		local roomFolder = Instance.new("Folder")
@@ -511,7 +540,10 @@ function WorldBuilder.buildWorld(world: GeneratedWorld): Folder
 		roomFolder:SetAttribute("Category", room.category)
 		roomFolder.Parent = roomsFolder
 
-		-- 1. Build outer shell walls & open doorways
+		roomFoldersById[room.id] = roomFolder
+		builtRampsByRoom[room.id] = {}
+
+		-- 1. Build outer shell walls & flush open gallery portals
 		for _, cell in room.worldCells do
 			for _, faceAxis in GravityMath.ALL_AXES do
 				local neighbor = GravityMath.addInt3(cell, GravityMath.axisToInt3(faceAxis))
@@ -521,7 +553,7 @@ function WorldBuilder.buildWorld(world: GeneratedWorld): Folder
 			end
 		end
 
-		-- 2. Compute room bounding center for stairs, landmarks, and gravity tell-tales
+		-- 2. Compute room center
 		local sx, sy, sz = 0, 0, 0
 		for _, c in room.worldCells do
 			sx += c.x * cellSize
@@ -530,83 +562,50 @@ function WorldBuilder.buildWorld(world: GeneratedWorld): Folder
 		end
 		local nCells = math.max(#room.worldCells, 1)
 		local roomCenter: Vec3 = { x = sx / nCells, y = sy / nCells, z = sz / nCells }
+		roomCentersById[room.id] = roomCenter
 
-		-- 3. Build interior Escher Folded Stairways for each internal transition
+		-- 3. Build corner-tucked Escher fillet ramps for each internal transition
 		local arch = RoomArchetypes.getById(room.archetypeId)
 		for idx, internal in arch.internalTransitions do
 			local d1 = GravityMath.rotateAxis(room.basis, internal.fromDown)
 			local d2 = GravityMath.rotateAxis(room.basis, internal.toDown)
-			local ext1 = StateGraph.innerHalfExtentAlong(room, d1, cellSize)
-			local ext2 = StateGraph.innerHalfExtentAlong(room, d2, cellSize)
-			local latOffset = ((idx % 3) - 1) * 4.2
-			if GravityMath.areOrthogonalAxes(d1, d2) then
-				buildQuarterEscherStair(roomFolder, roomCenter, d1, d2, latOffset, ext1, ext2)
-			else
-				-- 180-degree Twist180: build two 90-degree helical quarters around an orthogonal wall!
-				local midAxis = GravityMath.getOrthogonalAxes(d1)[1]
-				local extMid = StateGraph.innerHalfExtentAlong(room, midAxis, cellSize)
-				buildQuarterEscherStair(roomFolder, roomCenter, d1, midAxis, -3.5, ext1, extMid)
-				buildQuarterEscherStair(roomFolder, roomCenter, midAxis, d2, 3.5, extMid, ext2)
+			local sideSign = if idx % 2 == 1 then -1 else 1
+			addRoomRampPair(room, d1, d2, sideSign)
+		end
+
+		-- 4. Single clean ambient lantern crystal + local-gravity dust motes
+		buildAmbientRoomLantern(roomFolder, roomCenter, room.walkableDowns[1])
+
+		-- 5. Grand centerpiece landmarks & colonnades ONLY inside spacious 2x2x2 Atriums
+		if room.category == "Atrium" then
+			if room.landmark ~= "None" then
+				buildAtriumLandmark(roomFolder, roomCenter, room.landmark)
 			end
-		end
-
-		-- 4. Build passive hanging Plumb-Bob Tell-Tales for each walkable gravity axis in the room
-		for idx, wd in room.walkableDowns do
-			local offset = GravityMath.scale(GravityMath.axisToVec3(wd), -cellSize * 0.16)
-			local lateralAxes = GravityMath.getOrthogonalAxes(wd)
-			local spread =
-				GravityMath.scale(GravityMath.axisToVec3(lateralAxes[((idx - 1) % 4) + 1]), 3.5)
-			buildPlumbBobTellTale(
-				roomFolder,
-				GravityMath.add(roomCenter, GravityMath.add(offset, spread)),
-				wd
-			)
-		end
-
-		-- 5. Landmark centerpiece & stealth colonnade pillars for Atriums / Shrines / Vaults
-		if room.landmark ~= "None" then
-			buildAtriumLandmark(roomFolder, roomCenter, room.landmark)
-		end
-		buildStealthColonnades(roomFolder, room, roomCenter, cellSize)
-	end
-
-	-- Build cross-threshold transition bridges where room-to-room portals fold or twist gravity
-	for idx, conn in world.connections do
-		if conn.kind ~= "Flat" then
-			local vFrom = GravityMath.axisToVec3(conn.fromDown)
-			local vTo = GravityMath.axisToVec3(conn.toDown)
-			local blendedDown = GravityMath.normalize(GravityMath.add(vFrom, vTo))
-			if GravityMath.length(GravityMath.add(vFrom, vTo)) < 0.1 then
-				local ortho = GravityMath.getOrthogonalAxes(conn.fromDown)[1]
-				blendedDown = GravityMath.axisToVec3(ortho)
-			end
-			local padUp = GravityMath.scale(blendedDown, -1)
-			local orthos = GravityMath.getOrthogonalAxes(conn.toDown)
-			local basis =
-				GravityMath.basisFromUpAndForward(padUp, GravityMath.axisToVec3(orthos[1]))
-			local bridgePos =
-				GravityMath.add(conn.worldMidpoint, GravityMath.scale(blendedDown, 5.2))
-			local pad = makePart(
-				`ThresholdFold_{idx}`,
-				Vector3.new(7.5, 1.2, 5.5),
-				RobloxAdapter.toCFrame(bridgePos, basis),
-				RobloxAdapter.axisAccentColor(conn.toDown),
-				Enum.Material.Marble,
-				connectorsFolder
-			)
-			pad:SetAttribute("ClaimableSurface", true)
-			pad:SetAttribute("TargetDownAxis", conn.toDown)
+			buildAtriumColonnades(roomFolder, room, roomCenter, cellSize)
 		end
 	end
 
-	-- 6. Spawn Collectible Trail & Keystone Coins
+	-- Ensure any cross-room Fold90/Twist180 doorway has a matching corner fillet ramp inside the entrant room
+	for _, conn in world.connections do
+		if conn.fromDown ~= conn.toDown then
+			local roomA = world.rooms[conn.fromRoomId]
+			local roomB = world.rooms[conn.toRoomId]
+			if roomA then
+				addRoomRampPair(roomA, conn.fromDown, conn.toDown, 1)
+			end
+			if roomB then
+				addRoomRampPair(roomB, conn.toDown, conn.fromDown, -1)
+			end
+		end
+	end
+
+	-- 6. Spawn Collectible Trail & Keystone Coins (worldPos already includes exact surface hover height)
 	for _, coin in world.coins do
 		local upVec = GravityMath.scale(GravityMath.axisToVec3(coin.downAxis), -1)
 		local orthos = GravityMath.getOrthogonalAxes(coin.downAxis)
 		local basis = GravityMath.basisFromUpAndForward(upVec, GravityMath.axisToVec3(orthos[1]))
-		local hoverPos = GravityMath.add(coin.worldPos, GravityMath.scale(upVec, 2.4))
 		local isKeystone = coin.kind == "Keystone"
-		local size = if isKeystone then Vector3.new(2.4, 2.4, 2.4) else Vector3.new(1.5, 0.35, 1.5)
+		local size = if isKeystone then Vector3.new(2.4, 2.4, 2.4) else Vector3.new(1.6, 0.38, 1.6)
 		local color = if isKeystone
 			then Color3.fromRGB(255, 214, 92)
 			else Color3.fromRGB(232, 184, 72)
@@ -614,7 +613,7 @@ function WorldBuilder.buildWorld(world: GeneratedWorld): Folder
 		local part = makePart(
 			`Coin_{coin.id}`,
 			size,
-			RobloxAdapter.toCFrame(hoverPos, basis),
+			RobloxAdapter.toCFrame(coin.worldPos, basis),
 			color,
 			Enum.Material.Neon,
 			coinsFolder
@@ -675,7 +674,7 @@ function WorldBuilder.buildWorld(world: GeneratedWorld): Folder
 			local platePos = GravityMath.add(plate.worldPos, GravityMath.scale(upVec, 0.35))
 			local platePart = makePart(
 				`VaultPlate_{vault.id}_{plate.plateIndex}`,
-				Vector3.new(5.2, 0.5, 5.2),
+				Vector3.new(5.4, 0.5, 5.4),
 				RobloxAdapter.toCFrame(platePos, basis),
 				RobloxAdapter.axisAccentColor(plate.downAxis),
 				Enum.Material.Neon,
@@ -723,7 +722,7 @@ function WorldBuilder.buildWorld(world: GeneratedWorld): Folder
 		relPlate:SetAttribute("ClaimableSurface", true)
 	end
 
-	-- 10. Spawn Exit Prisms (ignite bright cyan/gold once Vault Quota is banked)
+	-- 10. Spawn Exit Prisms
 	for _, exitPrism in world.exits do
 		local upVec = GravityMath.scale(GravityMath.axisToVec3(exitPrism.downAxis), -1)
 		local orthos = GravityMath.getOrthogonalAxes(exitPrism.downAxis)

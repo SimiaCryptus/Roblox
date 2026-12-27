@@ -39,6 +39,8 @@ function EscherCamera.new(): EscherCameraController
 	local targetBasis: Basis3 = GravityMath.identityBasis()
 	local transitionElapsed = 1.0
 	local transitionDuration = 0.30
+	local activeTransitionSpan = 0.30
+	local isContinuousRampStep = false
 	local comfortMode: ComfortMode = "SmoothFlow"
 
 	local yaw = 0.0
@@ -48,12 +50,14 @@ function EscherCamera.new(): EscherCameraController
 	local connections: { RBXScriptConnection } = {}
 
 	local function currentInterpolatedBasis(): Basis3
-		if transitionElapsed >= transitionDuration then
+		if transitionElapsed >= activeTransitionSpan then
 			return targetBasis
 		end
-		local rawT = math.clamp(transitionElapsed / math.max(transitionDuration, 0.01), 0, 1)
-		-- Smoothstep ease-in-out
-		local eased = rawT * rawT * (3 - 2 * rawT)
+		local rawT = math.clamp(transitionElapsed / math.max(activeTransitionSpan, 0.01), 0, 1)
+		-- Use immediate ease-out for small curved ramp steps so camera never lags behind walking
+		local eased = if isContinuousRampStep
+			then (1 - (1 - rawT) * (1 - rawT))
+			else (rawT * rawT * (3 - 2 * rawT))
 		return GravityMath.slerpBasis(fromBasis, targetBasis, eased)
 	end
 
@@ -84,19 +88,23 @@ function EscherCamera.new(): EscherCameraController
 	end
 
 	function controller.getTransitionPulse(_self: EscherCameraController): number
-		if transitionElapsed >= transitionDuration then
+		if isContinuousRampStep or transitionElapsed >= activeTransitionSpan then
 			return 0.0
 		end
-		local alpha = math.clamp(transitionElapsed / math.max(transitionDuration, 0.01), 0, 1)
+		local alpha = math.clamp(transitionElapsed / math.max(activeTransitionSpan, 0.01), 0, 1)
 		return math.sin(alpha * math.pi)
 	end
 
 	function controller.setGravityUp(_self: EscherCameraController, newUpRaw: Vec3)
 		local newUp = GravityMath.normalize(newUpRaw)
-		if GravityMath.distance(newUp, targetBasis.up) < 0.01 then
+		if GravityMath.distance(newUp, targetBasis.up) < 0.008 then
 			return
 		end
 		local live = currentInterpolatedBasis()
+		local cosDelta = math.clamp(GravityMath.dot(live.up, newUp), -1, 1)
+		-- Small incremental steps (< 32 deg) glide quickly along curved Escher ramps
+		isContinuousRampStep = cosDelta > 0.84
+		activeTransitionSpan = if isContinuousRampStep then 0.10 else transitionDuration
 		fromBasis = live
 		targetBasis = GravityMath.transportBasis(targetBasis, newUp)
 		referenceBasis = targetBasis
@@ -190,13 +198,13 @@ function EscherCamera.new(): EscherCameraController
 				end
 
 				camera.CameraType = Enum.CameraType.Scriptable
-				if transitionElapsed < transitionDuration then
-					transitionElapsed = math.min(transitionDuration, transitionElapsed + dt)
+				if transitionElapsed < activeTransitionSpan then
+					transitionElapsed = math.min(activeTransitionSpan, transitionElapsed + dt)
 				else
 					referenceBasis = targetBasis
 				end
 
-				local base = if transitionElapsed < transitionDuration
+				local base = if transitionElapsed < activeTransitionSpan
 					then currentInterpolatedBasis()
 					else referenceBasis
 				local yawBasis = buildLocalYawBasis(base)

@@ -54,7 +54,7 @@ local function buildWardenRig(wardenId: number, parent: Instance): WardenRig
 	spot.Name = "Searchlight"
 	spot.Face = Enum.NormalId.Front
 	spot.Angle = 72
-	spot.Range = 46
+	spot.Range = 60
 	spot.Brightness = 2.4
 	spot.Color = Color3.fromRGB(255, 180, 90)
 	spot.Parent = eyeVisor

@@ -227,6 +227,8 @@ function GravityController.new(
 ): GravityControllerInstance
 	local localPlayer = Players.LocalPlayer
 	local currentDown: UnitAxis = "NegY"
+	local activeDownVec: Vec3 = GravityMath.axisToVec3("NegY")
+	local rampHoldTimer = 0.0
 	local facingForward: Vec3 = { x = 0, y = 0, z = -1 }
 	local visualBasis: Basis3 = GravityMath.identityBasis()
 	local lastProcessedForcedSeq = -1
@@ -258,12 +260,15 @@ function GravityController.new(
 	end
 
 	function controller.setDownAxis(_self: GravityControllerInstance, newDown: UnitAxis)
-		local newUp = GravityMath.axisToVec3(GravityMath.upAxisForDown(newDown))
+		local newDownVec = GravityMath.axisToVec3(newDown)
+		local newUp = GravityMath.scale(newDownVec, -1)
+		local oldUp = GravityMath.scale(activeDownVec, -1)
+		activeDownVec = newDownVec
+		rampHoldTimer = 0.0
 		if newDown == currentDown then
 			cameraController:setGravityUp(newUp)
 			return
 		end
-		local oldUp = GravityMath.axisToVec3(GravityMath.upAxisForDown(currentDown))
 		facingForward = GravityMath.transportVectorAcrossUpChange(
 			oldUp,
 			newUp,
@@ -450,6 +455,7 @@ function GravityController.new(
 		if typeof(spawnAttr) == "string" and spawnAttr ~= "" then
 			currentDown = spawnAttr :: UnitAxis
 		end
+		activeDownVec = GravityMath.axisToVec3(currentDown)
 		local initUp = GravityMath.axisToVec3(GravityMath.upAxisForDown(currentDown))
 		visualBasis = GravityMath.basisFromUpAndForward(initUp, facingForward)
 		localPlayer:SetAttribute("DownAxis", currentDown)
@@ -506,6 +512,7 @@ function GravityController.new(
 				leapCooldown = math.max(0, leapCooldown - dt)
 				jumpDebounce = math.max(0, jumpDebounce - dt)
 				triggerDebounce = math.max(0, triggerDebounce - dt)
+				rampHoldTimer = math.max(0, rampHoldTimer - dt)
 
 				-- Honor server-authoritative gravity teleports / respawns via monotonic sequence counter
 				local forcedSeq = localPlayer:GetAttribute("ForcedGravitySeq")
@@ -530,15 +537,10 @@ function GravityController.new(
 					return
 				end
 
-				local downVec3 = GravityMath.axisToVec3(currentDown)
+				local downVec3 = GravityMath.normalize(activeDownVec)
 				local upVec3 = GravityMath.scale(downVec3, -1)
 				local downRbx = RobloxAdapter.toVector3(downVec3)
 				local upRbx = RobloxAdapter.toVector3(upVec3)
-
-				local mass = getAssemblyMass(character)
-				local counterDefaultGravity = Vector3.new(0, mass * Workspace.Gravity, 0)
-				local customGravity = downRbx * (mass * LOCAL_GRAVITY_ACCEL)
-				gravityForce.Force = counterDefaultGravity + customGravity
 
 				local rayParams = RaycastParams.new()
 				rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -563,38 +565,119 @@ function GravityController.new(
 				local rawWish = camForward * fwdIn + camRight * rightIn
 				local wishDir = if rawWish.Magnitude > 0.01 then rawWish.Unit else Vector3.zero
 
-				-- Check forward step probe & foot contact for Escher stair TargetDownAxis transitions
-				if triggerDebounce <= 0 then
-					local stepProbeHit: RaycastResult? = nil
-					if wishDir.Magnitude > 0.1 then
-						stepProbeHit = Workspace:Raycast(
-							rootPart.Position + wishDir * 2.0,
-							downRbx * (hipOffset + 2.6) + wishDir * 2.2,
-							rayParams
-						)
-					end
-					local hitPart = if stepProbeHit and stepProbeHit.Instance
-						then stepProbeHit.Instance
-						elseif groundHit and groundHit.Instance then groundHit.Instance
-						else nil
+				-- Probe ahead & underfoot for curved Escher ramp treads (StepDownVector) so 45-deg halfway steps grab firmly!
+				local stepProbeHit: RaycastResult? = nil
+				if wishDir.Magnitude > 0.1 then
+					stepProbeHit = Workspace:Raycast(
+						rootPart.Position + wishDir * 1.85 + upRbx * 0.75,
+						downRbx * (hipOffset + 3.1),
+						rayParams
+					)
+				end
 
-					if hitPart then
-						local stepTargetDown = hitPart:GetAttribute("TargetDownAxis")
-						if typeof(stepTargetDown) == "string" and stepTargetDown ~= currentDown then
-							triggerDebounce = 0.22
-							controller:setDownAxis(stepTargetDown :: UnitAxis)
-							downVec3 = GravityMath.axisToVec3(currentDown)
-							upVec3 = GravityMath.scale(downVec3, -1)
-							downRbx = RobloxAdapter.toVector3(downVec3)
-							upRbx = RobloxAdapter.toVector3(upVec3)
-							groundHit = Workspace:Raycast(
-								rootPart.Position,
-								downRbx * groundRayLen,
-								rayParams
-							)
-						end
+				local probePart = if stepProbeHit and stepProbeHit.Instance
+					then stepProbeHit.Instance
+					else nil
+				local underPart = if groundHit and groundHit.Instance
+					then groundHit.Instance
+					else nil
+				local rampPart: BasePart? = nil
+				local rampStepVec: Vector3? = nil
+				if probePart then
+					local attr = probePart:GetAttribute("StepDownVector")
+					if typeof(attr) == "Vector3" then
+						rampPart = probePart
+						rampStepVec = attr
 					end
 				end
+				if rampPart == nil and underPart then
+					local attr = underPart:GetAttribute("StepDownVector")
+					if typeof(attr) == "Vector3" then
+						rampPart = underPart
+						rampStepVec = attr
+					end
+				end
+
+				if rampPart ~= nil and rampStepVec ~= nil then
+					local nextDownVec =
+						GravityMath.normalize(RobloxAdapter.fromVector3(rampStepVec))
+					local oldUp = GravityMath.scale(activeDownVec, -1)
+					local nextUp = GravityMath.scale(nextDownVec, -1)
+					if GravityMath.distance(oldUp, nextUp) > 0.005 then
+						facingForward = GravityMath.transportVectorAcrossUpChange(
+							oldUp,
+							nextUp,
+							facingForward,
+							visualBasis.right
+						)
+						activeDownVec = nextDownVec
+						cameraController:setGravityUp(nextUp)
+					end
+					rampHoldTimer = 0.24
+
+					local stepTargetDown = rampPart:GetAttribute("TargetDownAxis")
+					if typeof(stepTargetDown) == "string" and stepTargetDown ~= currentDown then
+						currentDown = stepTargetDown :: UnitAxis
+						localPlayer:SetAttribute("DownAxis", currentDown)
+						if onGravityChanged then
+							onGravityChanged(currentDown)
+						end
+					end
+
+					downVec3 = activeDownVec
+					upVec3 = nextUp
+					downRbx = RobloxAdapter.toVector3(downVec3)
+					upRbx = RobloxAdapter.toVector3(upVec3)
+					groundHit = Workspace:Raycast(
+						rootPart.Position,
+						downRbx * (groundRayLen + 0.8),
+						rayParams
+					)
+				else
+					-- Off curved ramp: check discrete TargetDownAxis parts or snap cleanly back to cardinal currentDown
+					local hitPart = probePart or underPart
+					if triggerDebounce <= 0 and hitPart then
+						local stepTargetDown = hitPart:GetAttribute("TargetDownAxis")
+						if typeof(stepTargetDown) == "string" and stepTargetDown ~= currentDown then
+							triggerDebounce = 0.20
+							controller:setDownAxis(stepTargetDown :: UnitAxis)
+						end
+					end
+
+					if rampHoldTimer <= 0 then
+						local cardinalDown = GravityMath.axisToVec3(currentDown)
+						if GravityMath.distance(activeDownVec, cardinalDown) > 0.005 then
+							local oldUp = GravityMath.scale(activeDownVec, -1)
+							local nextUp = GravityMath.scale(cardinalDown, -1)
+							facingForward = GravityMath.transportVectorAcrossUpChange(
+								oldUp,
+								nextUp,
+								facingForward,
+								visualBasis.right
+							)
+							activeDownVec = cardinalDown
+							cameraController:setGravityUp(nextUp)
+						end
+					end
+
+					downVec3 = GravityMath.normalize(activeDownVec)
+					upVec3 = GravityMath.scale(downVec3, -1)
+					downRbx = RobloxAdapter.toVector3(downVec3)
+					upRbx = RobloxAdapter.toVector3(upVec3)
+					groundHit =
+						Workspace:Raycast(rootPart.Position, downRbx * groundRayLen, rayParams)
+				end
+
+				local mass = getAssemblyMass(character)
+				local counterDefaultGravity = Vector3.new(0, mass * Workspace.Gravity, 0)
+				local customGravity = downRbx * (mass * LOCAL_GRAVITY_ACCEL)
+				gravityForce.Force = counterDefaultGravity + customGravity
+
+				-- Re-project wishDir onto active step/floor plane so forward movement hugs curved ramps!
+				local camFwd2, camRight2 = cameraController:getMoveDirections()
+				local rawWish2 = camFwd2 * fwdIn + camRight2 * rightIn
+				local planarWish = rawWish2 - upRbx * rawWish2:Dot(upRbx)
+				wishDir = if planarWish.Magnitude > 0.01 then planarWish.Unit else Vector3.zero
 
 				local isGrounded = groundHit ~= nil and groundHit.Distance <= (hipOffset + 1.05)
 				local currentVel = rootPart.AssemblyLinearVelocity

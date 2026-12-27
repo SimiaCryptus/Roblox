@@ -24,7 +24,7 @@ export type GeneratorOptions = {
 
 local WorldGenerator = {}
 
-WorldGenerator.DEFAULT_CELL_SIZE = 28
+WorldGenerator.DEFAULT_CELL_SIZE = 44
 
 local LANDMARKS: { LandmarkKind } = {
 	"Astrolabe",
@@ -34,20 +34,21 @@ local LANDMARKS: { LandmarkKind } = {
 }
 
 local THREE_PLANE_EXPANSION_ARCHETYPES: { string } = {
-	"TriAxisCrossing",
-	"SundialShrineNode",
+	"GrandVaultHall",
 	"CloisterGallery",
 	"DoubleHelixLanding",
-	"GrandVaultHall",
+	"TriAxisCrossing",
+	"SundialShrineNode",
 }
 
 local ALL_BRIDGE_ARCHETYPES: { string } = {
 	"FoldedStairwell",
-	"TwistArchway",
 	"MobiusBridge",
-	"TriAxisCrossing",
-	"DoubleHelixLanding",
 	"CloisterGallery",
+	"DoubleHelixLanding",
+	"GrandVaultHall",
+	"TwistArchway",
+	"TriAxisCrossing",
 	"SundialShrineNode",
 }
 
@@ -791,9 +792,18 @@ local function buildSingleAttempt(
 	for _, room in rooms do
 		local arch = RoomArchetypes.getById(room.archetypeId)
 		for _, slot in arch.coinSlots do
-			local wp =
+			local rawWorld =
 				transformLocalPointToWorld(room.originCell, room.basis, slot.localPos, cellSize)
 			local wd = GravityMath.rotateAxis(room.basis, slot.localDown)
+			local surfaceAnchor = StateGraph.surfaceWorldPos(room, wd, cellSize)
+			local upVec = GravityMath.scale(GravityMath.axisToVec3(wd), -1)
+			local tangentDelta =
+				GravityMath.projectOntoPlane(GravityMath.sub(rawWorld, surfaceAnchor), upVec)
+			local hoverHeight = if slot.kind == "Keystone" then 6.8 else 3.0
+			local wp = GravityMath.add(
+				GravityMath.add(surfaceAnchor, GravityMath.scale(tangentDelta, 0.55)),
+				GravityMath.scale(upVec, hoverHeight)
+			)
 			local val = if slot.kind == "Keystone"
 				then 5
 				elseif slot.kind == "VaultReward" then 15

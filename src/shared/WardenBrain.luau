@@ -38,7 +38,7 @@ export type WardenSystem = {
 
 local WardenBrain = {}
 
-WardenBrain.VISION_RANGE = 54.0
+WardenBrain.VISION_RANGE = 96.0
 WardenBrain.VISION_COS_HALF_ANGLE = 0.42 -- ~65 deg half-cone across open Atriums
 WardenBrain.WARDEN_TAG_RADIUS = 5.2
 
