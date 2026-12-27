@@ -1,5 +1,6 @@
 --!strict
 
+local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
@@ -284,16 +285,90 @@ local function buildPlumbBobTellTale(parent: Instance, origin: Vec3, downAxis: U
 	rod.CanCollide = false
 
 	local bobCenter = GravityMath.add(origin, GravityMath.scale(downVec, 4.7))
+	local accent = RobloxAdapter.axisAccentColor(downAxis)
 	local bob = makePart(
 		`PlumbBob_{downAxis}`,
 		Vector3.new(1.1, 1.4, 1.1),
 		RobloxAdapter.toCFrame(bobCenter, basis),
-		RobloxAdapter.axisAccentColor(downAxis),
+		accent,
 		Enum.Material.Neon,
 		parent
 	)
 	bob.Shape = Enum.PartType.Ball
 	bob.CanCollide = false
+
+	-- Warm lantern illumination so inverted (+Y) and wall-aligned surfaces stay readable
+	local lantern = Instance.new("PointLight")
+	lantern.Name = "PlumbLantern"
+	lantern.Color = accent
+	lantern.Brightness = 1.25
+	lantern.Range = 34
+	lantern.Shadows = false
+	lantern.Parent = bob
+
+	-- Passive dust motes drifting along this zone's local GravityDir
+	local motes = Instance.new("ParticleEmitter")
+	motes.Name = "GravityDustMotes"
+	motes.Color = ColorSequence.new(accent)
+	motes.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.14),
+		NumberSequenceKeypoint.new(0.5, 0.22),
+		NumberSequenceKeypoint.new(1, 0.06),
+	})
+	motes.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.55),
+		NumberSequenceKeypoint.new(0.5, 0.25),
+		NumberSequenceKeypoint.new(1, 1.0),
+	})
+	motes.Lifetime = NumberRange.new(2.2, 3.4)
+	motes.Rate = 5
+	motes.Speed = NumberRange.new(0.4, 1.1)
+	motes.SpreadAngle = Vector2.new(180, 180)
+	motes.Acceleration = RobloxAdapter.toVector3(GravityMath.scale(downVec, 2.8))
+	motes.Parent = bob
+end
+
+local function buildStealthColonnades(
+	parent: Instance,
+	room: PlacedRoom,
+	center: Vec3,
+	cellSize: number
+)
+	if room.category ~= "Atrium" and room.category ~= "Vault" then
+		return
+	end
+	local span = if room.category == "Atrium" then cellSize * 0.48 else cellSize * 0.34
+	for idx, wd in room.walkableDowns do
+		local downVec = GravityMath.axisToVec3(wd)
+		local upVec = GravityMath.scale(downVec, -1)
+		local orthos = GravityMath.getOrthogonalAxes(wd)
+		local latVec = GravityMath.axisToVec3(orthos[((idx - 1) % #orthos) + 1])
+		local basis = GravityMath.basisFromUpAndForward(upVec, latVec)
+		local pillarBase = GravityMath.add(
+			center,
+			GravityMath.add(
+				GravityMath.scale(downVec, span * 0.65),
+				GravityMath.scale(latVec, span * 0.55)
+			)
+		)
+		local pillar = makePart(
+			`Colonnade_{wd}_{idx}`,
+			Vector3.new(2.6, 8.5, 2.6),
+			RobloxAdapter.toCFrame(pillarBase, basis),
+			RobloxAdapter.axisSurfaceColor(wd),
+			Enum.Material.Limestone,
+			parent
+		)
+		pillar:SetAttribute("ClaimableSurface", true)
+	end
+end
+
+local function configureEscherLighting()
+	Lighting.Ambient = Color3.fromRGB(128, 124, 116)
+	Lighting.OutdoorAmbient = Color3.fromRGB(142, 136, 126)
+	Lighting.Brightness = 1.8
+	Lighting.ColorShift_Top = Color3.fromRGB(245, 232, 204)
+	Lighting.ColorShift_Bottom = Color3.fromRGB(168, 182, 204)
 end
 
 local function buildAtriumLandmark(parent: Instance, center: Vec3, kind: Types.LandmarkKind)
@@ -361,6 +436,7 @@ local function buildAtriumLandmark(parent: Instance, center: Vec3, kind: Types.L
 end
 
 function WorldBuilder.buildWorld(world: GeneratedWorld): Folder
+	configureEscherLighting()
 	local existing = Workspace:FindFirstChild("EscherWorld")
 	if existing then
 		existing:Destroy()
@@ -466,10 +542,11 @@ function WorldBuilder.buildWorld(world: GeneratedWorld): Folder
 			)
 		end
 
-		-- 5. Landmark centerpiece for Atriums / Shrines / Vaults
+		-- 5. Landmark centerpiece & stealth colonnade pillars for Atriums / Shrines / Vaults
 		if room.landmark ~= "None" then
 			buildAtriumLandmark(roomFolder, roomCenter, room.landmark)
 		end
+		buildStealthColonnades(roomFolder, room, roomCenter, cellSize)
 	end
 
 	-- Build cross-threshold transition bridges where room-to-room portals fold or twist gravity

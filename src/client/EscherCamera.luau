@@ -18,6 +18,7 @@ export type EscherCameraController = {
 	setGravityUp: (self: EscherCameraController, newUp: Vec3) -> (),
 	setComfortMode: (self: EscherCameraController, mode: ComfortMode) -> (),
 	getComfortMode: (self: EscherCameraController) -> ComfortMode,
+	getTransitionPulse: (self: EscherCameraController) -> number,
 	getMoveDirections: (self: EscherCameraController) -> (Vector3, Vector3),
 	getCameraCFrame: (self: EscherCameraController) -> CFrame,
 	start: (self: EscherCameraController) -> (),
@@ -80,6 +81,14 @@ function EscherCamera.new(): EscherCameraController
 
 	function controller.getComfortMode(_self: EscherCameraController): ComfortMode
 		return comfortMode
+	end
+
+	function controller.getTransitionPulse(_self: EscherCameraController): number
+		if transitionElapsed >= transitionDuration then
+			return 0.0
+		end
+		local alpha = math.clamp(transitionElapsed / math.max(transitionDuration, 0.01), 0, 1)
+		return math.sin(alpha * math.pi)
 	end
 
 	function controller.setGravityUp(_self: EscherCameraController, newUpRaw: Vec3)
@@ -227,6 +236,9 @@ function EscherCamera.new(): EscherCameraController
 					finalPos = focusPos + lookBackVec * safeDist
 				end
 
+				camera.FieldOfView = if comfortMode == "SmoothFlow"
+					then 70.0 + 2.5 * controller:getTransitionPulse()
+					else 70.0
 				camera.CFrame =
 					RobloxAdapter.toCFrame(RobloxAdapter.fromVector3(finalPos), camBasis)
 			end

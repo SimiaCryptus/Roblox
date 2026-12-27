@@ -3,6 +3,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local SoundService = game:GetService("SoundService")
 local Workspace = game:GetService("Workspace")
 
 local GravityMath = require(ReplicatedStorage.Shared.GravityMath)
@@ -18,8 +19,11 @@ export type PerceptionController = {
 		worldPos: Vector3,
 		downAxis: UnitAxis,
 		color: Color3,
-		maxRadius: number
+		maxRadius: number,
+		soundId: string?,
+		pitch: number?
 	) -> (),
+	playGravityShiftCue: (self: PerceptionController) -> (),
 	start: (self: PerceptionController) -> (),
 	stop: (self: PerceptionController) -> (),
 }
@@ -70,7 +74,9 @@ function PerceptionFX.new(): PerceptionController
 		worldPos: Vector3,
 		downAxis: UnitAxis,
 		color: Color3,
-		maxRadius: number
+		maxRadius: number,
+		soundId: string?,
+		pitch: number?
 	)
 		local ring = Instance.new("Part")
 		ring.Name = "EchoRipple"
@@ -86,6 +92,19 @@ function PerceptionFX.new(): PerceptionController
 		ring.CFrame = baseCF
 		ring.Parent = fxFolder
 
+		if soundId ~= nil and soundId ~= "" then
+			local s = Instance.new("Sound")
+			s.Name = "SpatialCue"
+			s.SoundId = soundId
+			s.Volume = 0.42
+			s.PlaybackSpeed = pitch or 1.0
+			s.RollOffMaxDistance = 120
+			s.RollOffMinDistance = 10
+			s.RollOffMode = Enum.RollOffMode.InverseTapered
+			s.Parent = ring
+			s:Play()
+		end
+
 		table.insert(ripples, {
 			part = ring,
 			elapsed = 0,
@@ -93,6 +112,19 @@ function PerceptionFX.new(): PerceptionController
 			maxRadius = maxRadius,
 			baseCF = baseCF,
 		})
+	end
+
+	function controller.playGravityShiftCue(_self: PerceptionController)
+		local cue = Instance.new("Sound")
+		cue.Name = "GravityShiftSwoosh"
+		cue.SoundId = "rbxasset://sounds/swoosh.wav"
+		cue.Volume = 0.26
+		cue.PlaybackSpeed = 1.18
+		cue.Parent = SoundService
+		cue.Ended:Connect(function()
+			cue:Destroy()
+		end)
+		cue:Play()
 	end
 
 	local function spawnShimmerFootprint(pos: Vector3, downAxis: UnitAxis)
@@ -194,17 +226,27 @@ function PerceptionFX.new(): PerceptionController
 							local kind = tostring(payload.kind)
 							local color = Color3.fromRGB(255, 216, 102)
 							local radius = 22.0
+							local soundId = "rbxasset://sounds/electronicpingshort.wav"
+							local pitch = 1.15
 							if kind == "DecoyChime" then
 								color = Color3.fromRGB(130, 225, 255)
 								radius = 25.0
+								pitch = 1.45
+							elseif kind == "ShrineBankPing" then
+								soundId = "rbxasset://sounds/button.wav"
+								pitch = 1.10
 							elseif kind == "TagEvent" then
 								color = Color3.fromRGB(255, 78, 78)
 								radius = 26.0
+								soundId = "rbxasset://sounds/swoosh.wav"
+								pitch = 0.78
 							elseif kind == "CageRescue" or kind == "VaultUnlockPing" then
 								color = Color3.fromRGB(115, 255, 168)
 								radius = 28.0
+								soundId = "rbxasset://sounds/victory.wav"
+								pitch = 1.20
 							end
-							controller:emitRipple(pos, downAxis, color, radius)
+							controller:emitRipple(pos, downAxis, color, radius, soundId, pitch)
 						end
 					end)
 				)

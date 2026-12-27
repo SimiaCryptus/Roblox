@@ -1,48 +1,68 @@
-# roblox-game-test
+# Relativity — Escher Gravity Coin-Tag Game
 
-Lean Roblox game repository configured for Google Antigravity + Rokit + Rojo + Luau LSP + Selene + StyLua + Lune.
+A coin-collecting hide-and-seek and tag game built in strict typed Luau for Roblox, set inside procedurally generated M.C. Escher-inspired room networks where **"down" is local, ever-changing, and negotiable**.
 
-## Toolchain
+See [`GAME_DESIGN.md`](./GAME_DESIGN.md) for the complete spatial, procedural, and gameplay design specification.
 
-All CLI tools are pinned in [`rokit.toml`](./rokit.toml). Install or sync them with:
+## Controls (Roblox Studio Playtest)
 
-```powershell
-rokit install
-```
+| Input | Action |
+| ----- | ------ |
+| `WASD` / Arrow Keys | Walk along your current local gravity plane (horizon-preserved across `90°` stairs) |
+| `Right Mouse Drag` + `Wheel` | Orbit & zoom camera in your local gravity frame |
+| `Left Shift` | Sprint (emits local Gravity Echo ripples) |
+| `Space` | Jump along local `Up` (press mid-air near an orthogonal wall to trigger **Gravity Leap**) |
+| `Q` or `F` | **Gravity Leap** (`4.0s` cooldown — claim an adjacent orthogonal walkable surface as `Down`) |
+| `C` or `Left Ctrl` | Toggle silent crouch |
+| `1` / `2` | Spend `3` unbanked coins for **Decoy Chime** (`1`) or **Polarity Curtain** doorway trap (`2`) |
+| `H` | Show / hide quick tutorial overlay |
 
-Included tools:
-- **Rojo** — builds `.rbxl` places and syncs files with Roblox Studio (`rojo serve`)
-- **Luau LSP** — strict Luau type checking (`luau-lsp analyze`)
-- **Selene** — Roblox-aware static analysis
-- **StyLua** — consistent Luau formatting
-- **Lune** — standalone Luau runtime for fast local unit tests
-- **Wally** — optional package manager (kept unused until external dependencies are needed)
+## Game Modes
 
-## Standard Commands
+- **Solo Heist (`1p` default):** Collect Trail & Keystone coins, unlock 2-axis Relativity Vaults, bank at Sundial Shrines to open the Exit Prisms, and evade graph-navigating **Pendulum Wardens**.
+- **Crown & Coin (`2–3p` default):** Bounty tag where the Crowned Seeker cannot score coins and must tag a Runner to pass the Crown and steal `50%` of their unbanked coins.
+- **Escher Hunt (`4–12p` default):** Asymmetric hide-and-seek tag where tagged Runners enter an Atrium Prism Cage and teammates free them via an *orthogonal* gravity release plate.
+- **Relativity Infection:** Tagged Runners convert into Seekers on an orthogonal gravity axis while surviving Runners earn `2x–3x` coin multipliers.
+
+## Toolchain & Standard Commands
+
+All CLI tools are pinned in [`rokit.toml`](./rokit.toml). Install or sync them with `rokit install`.
 
 | Script | Purpose |
 | ------ | ------- |
-| `.\scripts\check.ps1` | Run StyLua format check, Selene lint, Rojo sourcemap, and Luau LSP type check (pass `-DownloadTypes` once to fetch Roblox type definitions, or `-Fix` to auto-format) |
-| `.\scripts\test.ps1` | Run standalone Luau unit tests via Lune |
+| `.\scripts\check.ps1` | Run StyLua format check, Selene lint, Rojo sourcemap, and Luau LSP strict type analysis (`-Fix` to format) |
+| `.\scripts\test.ps1` | Run headless Lune unit tests (`GravityMath`, `WorldGenerator` 200-seed 5-invariant audit, `MatchRules`, `WardenBrain`) |
 | `.\scripts\build.ps1` | Generate `sourcemap.json` and build `build/game.rbxl` |
-| `.\scripts\publish.ps1 -ConfirmPublish` | Build and upload to Roblox Open Cloud (requires explicit confirmation and Open Cloud env vars) |
-| `rojo serve` | Live-sync `src/` into Roblox Studio for visual editing and playtesting |
+| `rojo serve` | Live-sync `src/` into Roblox Studio for visual playtesting |
 
 ## Repository Layout
 
 ```text
 .
-├── .agent/                 # Antigravity project skills
-├── AGENTS.md               # Always-on Antigravity project rules
+├── GAME_DESIGN.md                  # Full game design & connectivity invariant spec
+├── AGENTS.md                       # Project coding standards & verification rules
 ├── src/
-│   ├── client/             # StarterPlayerScripts (LocalScripts)
-│   ├── server/             # ServerScriptService (Server Scripts)
-│   └── shared/             # ReplicatedStorage.Shared (pure ModuleScripts)
-├── tests/                  # Lune unit tests
-├── scripts/                # Stable automation entry points
-├── default.project.json    # Rojo project mapping
-├── rokit.toml              # Pinned Roblox CLI toolchain
-├── stylua.toml             # StyLua formatting rules
-├── selene.toml             # Selene linter config
-└── .luaurc                 # Luau strict mode config
+│   ├── shared/                     # Pure --!strict Luau modules (headless Lune-verified)
+│   │   ├── Types.luau
+│   │   ├── Rng.luau
+│   │   ├── GravityMath.luau
+│   │   ├── RobloxAdapter.luau
+│   │   ├── RoomArchetypes.luau
+│   │   ├── StateGraph.luau
+│   │   ├── WorldGenerator.luau
+│   │   ├── MatchRules.luau
+│   │   └── WardenBrain.luau
+│   ├── server/                     # Authoritative Roblox server services
+│   │   ├── init.server.luau
+│   │   ├── WorldBuilder.luau
+│   │   ├── MatchService.luau
+│   │   └── WardenService.luau
+│   └── client/                     # Custom gravity movement, camera, FX & HUD
+│       ├── init.client.luau
+│       ├── GravityController.luau
+│       ├── EscherCamera.luau
+│       ├── PerceptionFX.luau
+│       └── HudController.luau
+├── tests/                          # Standalone Lune test suites
+└── scripts/                        # Automation entry points
 ```

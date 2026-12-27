@@ -9,7 +9,10 @@ local PerceptionFX = require(script.PerceptionFX)
 local Types = require(ReplicatedStorage.Shared.Types)
 
 local cameraController = EscherCamera.new()
+local perceptionController = PerceptionFX.new()
+
 local gravityController = GravityController.new(cameraController, function(newDown: Types.UnitAxis)
+	perceptionController:playGravityShiftCue()
 	local remotes = ReplicatedStorage:FindFirstChild("RelativityRemotes")
 	if remotes then
 		local actionRemote = remotes:FindFirstChild("PlayerAction")
@@ -19,7 +22,6 @@ local gravityController = GravityController.new(cameraController, function(newDo
 	end
 end)
 
-local perceptionController = PerceptionFX.new()
 local hudController = HudController.new(cameraController, gravityController)
 
 cameraController:start()

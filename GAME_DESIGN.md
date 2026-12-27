@@ -259,12 +259,13 @@ Each milestone ends with `.\scripts\check.ps1`, `.\scripts\test.ps1`, `.\scripts
 
 ---
 
-## 10. Open Design Decisions to Align On
+## 10. Finalized Design Decisions
 
-1. **Movement Feel — Grounded Architecture vs. Frequent Mid-Air Flipping:**
-   Should players primarily change gravity via **architectural connectors** (Escher stairs & twist doorways, keeping `Gravity Leap` on a tactical `~4–5s` cooldown), or do you want freer, parkour-heavy wall-claiming at any time? *(Recommendation: Architecture-first with a `4s` tactical Leap cooldown—keeps routes legible and preserves the "Escher staircase" mind-bend during chases.)*
-2. **Visual & Thematic Tone:**
-   - *Option A — Surreal Lithograph / Clockwork Stone:* Ivory limestone, charcoal shadows, brass astrolabes, and clockwork Pendulum Wardens (classic M.C. Escher + *Monument Valley* aesthetic).
-   - *Option B — Playful Toybox / Pop-Surrealism:* Brighter color-coded impossible geometry with snappy arcade effects (closer to classic Roblox party-tag readability).
-3. **Default Group Play Flagship Mode:**
-   Should public servers default to **Escher Hunt (Prison/Rescue Tag)** for cooperative cross-gravity rescues, or **Relativity Infection** for faster arcade rounds (falling back automatically to **Crown & Coin** with `2–3` players and **Solo Heist** with `1` player)?
+1. **Movement Feel — Architecture-First + Tactical Gravity Leap (`4.0s` Cooldown):**
+   Players primarily re-negotiate "down" via architectural folded Escher staircases, twist thresholds, and history-dependent Multi-Gravity Atriums, paired with a `4.0s` cooldown **Gravity Leap** (`Q` or mid-air `Space`) to claim nearby orthogonal walkable surfaces.
+2. **Visual & Thematic Tone — Surreal Lithograph / Clockwork Stone:**
+   Warm ivory limestone (`±Y`), slate-blue astrolabe masonry (`±X`), terracotta-and-copper arches (`±Z`), hanging plumb-bob lanterns with local-gravity drifting dust motes, asymmetric Atrium landmarks (*Astrolabe*, *Tribar*, *Sundial*, *Belltower*), and bronze-and-neon **Pendulum Wardens**.
+3. **Dynamic Mode Scaling & Flagship Defaults:**
+   - `1 Player` -> **Solo Heist (The Clockwork Labyrinth)** against graph-navigating Pendulum Wardens, with floor-by-floor Endless Delve escalation.
+   - `2–3 Players` -> **Crown & Coin (Bounty Tag)** for immediate small-party chase and unbanked coin theft.
+   - `4+ Players` -> **Escher Hunt (Prison / Rescue Tag)** with orthogonal Prism Cage rescues (plus instant HUD switching to **Relativity Infection**, **Crown & Coin**, or **Solo Heist**).

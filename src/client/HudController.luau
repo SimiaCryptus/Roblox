@@ -110,6 +110,20 @@ function HudController.new(
 		gui.Parent = playerGui
 		screenGui = gui
 
+		-- Comfort Vignette Frame (pulses softly during Crisp Snap gravity transitions)
+		local comfortVignette = Instance.new("Frame")
+		comfortVignette.Name = "ComfortVignette"
+		comfortVignette.Size = UDim2.fromScale(1, 1)
+		comfortVignette.BackgroundTransparency = 1
+		comfortVignette.Visible = false
+		comfortVignette.Parent = gui
+
+		local vignetteStroke = Instance.new("UIStroke")
+		vignetteStroke.Thickness = 42
+		vignetteStroke.Color = Color3.fromRGB(14, 16, 22)
+		vignetteStroke.Transparency = 1
+		vignetteStroke.Parent = comfortVignette
+
 		-- Top-left Escher Status Panel
 		local statusFrame = Instance.new("Frame")
 		statusFrame.Name = "StatusPanel"
@@ -450,6 +464,14 @@ function HudController.new(
 					bannerLabel.Visible = true
 				else
 					bannerLabel.Visible = false
+				end
+
+				local pulse = cameraController:getTransitionPulse()
+				if cameraController:getComfortMode() == "CrispSnap" and pulse > 0.02 then
+					comfortVignette.Visible = true
+					vignetteStroke.Transparency = math.clamp(1.0 - pulse * 0.65, 0.25, 1.0)
+				else
+					comfortVignette.Visible = false
 				end
 			end)
 		)
