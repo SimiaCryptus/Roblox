@@ -23,6 +23,8 @@ function StateGraph.makeKey(roomId: number, downAxis: UnitAxis): StateNodeKey
 	return `{roomId}:{downAxis}`
 end
 
+local WALL_INSET = 1.5
+
 local function computeRoomCenterWorld(room: PlacedRoom, cellSize: number): Vec3
 	local sx, sy, sz = 0, 0, 0
 	local count = math.max(#room.worldCells, 1)
@@ -34,10 +36,52 @@ local function computeRoomCenterWorld(room: PlacedRoom, cellSize: number): Vec3
 	return { x = sx / count, y = sy / count, z = sz / count }
 end
 
+function StateGraph.roomBoundsWorld(room: PlacedRoom, cellSize: number): (Vec3, Vec3)
+	local half = cellSize * 0.5
+	local minX, minY, minZ = math.huge, math.huge, math.huge
+	local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
+
+	for _, c in room.worldCells do
+		local cx = c.x * cellSize
+		local cy = c.y * cellSize
+		local cz = c.z * cellSize
+		minX = math.min(minX, cx - half)
+		minY = math.min(minY, cy - half)
+		minZ = math.min(minZ, cz - half)
+		maxX = math.max(maxX, cx + half)
+		maxY = math.max(maxY, cy + half)
+		maxZ = math.max(maxZ, cz + half)
+	end
+
+	return { x = minX, y = minY, z = minZ }, { x = maxX, y = maxY, z = maxZ }
+end
+
+function StateGraph.innerHalfExtentAlong(room: PlacedRoom, axis: UnitAxis, cellSize: number): number
+	local minB, maxB = StateGraph.roomBoundsWorld(room, cellSize)
+	local pair = GravityMath.axisPair(axis)
+	local span = if pair == "X"
+		then (maxB.x - minB.x)
+		elseif pair == "Y" then (maxB.y - minB.y)
+		else (maxB.z - minB.z)
+	return math.max(4.0, span * 0.5 - WALL_INSET)
+end
+
 function StateGraph.surfaceWorldPos(room: PlacedRoom, downAxis: UnitAxis, cellSize: number): Vec3
 	local center = computeRoomCenterWorld(room, cellSize)
-	local downVec = GravityMath.axisToVec3(downAxis)
-	return GravityMath.add(center, GravityMath.scale(downVec, cellSize * 0.34))
+	local minB, maxB = StateGraph.roomBoundsWorld(room, cellSize)
+	if downAxis == "NegY" then
+		return { x = center.x, y = minB.y + WALL_INSET, z = center.z }
+	elseif downAxis == "PosY" then
+		return { x = center.x, y = maxB.y - WALL_INSET, z = center.z }
+	elseif downAxis == "NegX" then
+		return { x = minB.x + WALL_INSET, y = center.y, z = center.z }
+	elseif downAxis == "PosX" then
+		return { x = maxB.x - WALL_INSET, y = center.y, z = center.z }
+	elseif downAxis == "NegZ" then
+		return { x = center.x, y = center.y, z = minB.z + WALL_INSET }
+	else
+		return { x = center.x, y = center.y, z = maxB.z - WALL_INSET }
+	end
 end
 
 local function addUniqueEdge(

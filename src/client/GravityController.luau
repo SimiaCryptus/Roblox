@@ -31,10 +31,185 @@ local LOCAL_GRAVITY_ACCEL = 115.0
 local WALK_SPEED = 20.0
 local SPRINT_SPEED = 27.5
 local CROUCH_SPEED = 11.5
-local JUMP_IMPULSE_SPEED = 46.0
+local JUMP_IMPULSE_SPEED = 48.0
 local LEAP_COOLDOWN_SECONDS = 4.0
-local LEAP_CAPTURE_RANGE = 7.5
-local GROUND_RAY_EXTRA = 1.6
+local LEAP_CAPTURE_RANGE = 8.5
+local GROUND_RAY_EXTRA = 2.0
+
+-- Disable built-in Humanoid states that activate Roblox's C++ +Y upright gyro & Freefall pose
+local DISABLED_HUMANOID_STATES: { Enum.HumanoidStateType } = {
+	Enum.HumanoidStateType.FallingDown,
+	Enum.HumanoidStateType.Ragdoll,
+	Enum.HumanoidStateType.GettingUp,
+	Enum.HumanoidStateType.Jumping,
+	Enum.HumanoidStateType.Freefall,
+	Enum.HumanoidStateType.Landed,
+	Enum.HumanoidStateType.Climbing,
+	Enum.HumanoidStateType.Swimming,
+	Enum.HumanoidStateType.Seated,
+	Enum.HumanoidStateType.PlatformStanding,
+	Enum.HumanoidStateType.Flying,
+}
+
+type AnimState = {
+	character: Model,
+	idleTrack: AnimationTrack?,
+	runTrack: AnimationTrack?,
+	fallTrack: AnimationTrack?,
+	activeName: string,
+}
+
+local R15_FALLBACK_ANIMS = {
+	idle = "rbxassetid://507766388",
+	run = "rbxassetid://507767714",
+	fall = "rbxassetid://507767968",
+}
+
+local R6_FALLBACK_ANIMS = {
+	idle = "http://www.roblox.com/asset/?id=180435571",
+	run = "http://www.roblox.com/asset/?id=180426354",
+	fall = "http://www.roblox.com/asset/?id=180436148",
+}
+
+local function extractAnimId(
+	animateScript: Instance?,
+	folderName: string,
+	fallbackId: string
+): string
+	if animateScript then
+		local container = animateScript:FindFirstChild(folderName)
+		if container then
+			for _, child in container:GetChildren() do
+				if child:IsA("Animation") and child.AnimationId ~= "" then
+					return child.AnimationId
+				end
+			end
+		end
+	end
+	return fallbackId
+end
+
+local function loadTrack(
+	animator: Animator,
+	animId: string,
+	looped: boolean,
+	priority: Enum.AnimationPriority
+): AnimationTrack?
+	local anim = Instance.new("Animation")
+	anim.AnimationId = animId
+	local ok, track = pcall(function()
+		return animator:LoadAnimation(anim)
+	end)
+	if ok and track then
+		track.Looped = looped
+		track.Priority = priority
+		return track
+	end
+	return nil
+end
+
+local function setupSixAxisAnimator(character: Model, humanoid: Humanoid): AnimState
+	local animateScript = character:FindFirstChild("Animate")
+	if animateScript and animateScript:IsA("LocalScript") then
+		animateScript.Enabled = false
+	end
+
+	local animator = humanoid:FindFirstChildOfClass("Animator")
+	if not animator then
+		local created = Instance.new("Animator")
+		created.Parent = humanoid
+		animator = created
+	end
+	local animInst = animator :: Animator
+
+	-- Stop any stuck Freefall / default tracks that started before our Physics state locked in
+	for _, existingTrack in animInst:GetPlayingAnimationTracks() do
+		existingTrack:Stop(0.05)
+	end
+
+	local defaults = if humanoid.RigType == Enum.HumanoidRigType.R6
+		then R6_FALLBACK_ANIMS
+		else R15_FALLBACK_ANIMS
+
+	local idleId = extractAnimId(animateScript, "idle", defaults.idle)
+	local runId =
+		extractAnimId(animateScript, "run", extractAnimId(animateScript, "walk", defaults.run))
+	local fallId = extractAnimId(animateScript, "fall", defaults.fall)
+
+	return {
+		character = character,
+		idleTrack = loadTrack(animInst, idleId, true, Enum.AnimationPriority.Idle),
+		runTrack = loadTrack(animInst, runId, true, Enum.AnimationPriority.Movement),
+		fallTrack = loadTrack(animInst, fallId, true, Enum.AnimationPriority.Movement),
+		activeName = "",
+	}
+end
+
+local function updateSixAxisAnimations(
+	animState: AnimState,
+	isGrounded: boolean,
+	planarSpeed: number
+)
+	-- Keep default Animate disabled even if added late by Character loading
+	local animateScript = animState.character:FindFirstChild("Animate")
+	if animateScript and animateScript:IsA("LocalScript") and animateScript.Enabled then
+		animateScript.Enabled = false
+		local hum = animState.character:FindFirstChildOfClass("Humanoid")
+		local animator = if hum then hum:FindFirstChildOfClass("Animator") else nil
+		if animator then
+			for _, tr in animator:GetPlayingAnimationTracks() do
+				if
+					tr ~= animState.idleTrack
+					and tr ~= animState.runTrack
+					and tr ~= animState.fallTrack
+				then
+					tr:Stop(0.05)
+				end
+			end
+		end
+	end
+
+	local desired = if not isGrounded then "fall" elseif planarSpeed > 1.2 then "run" else "idle"
+
+	if desired ~= animState.activeName then
+		animState.activeName = desired
+		if desired == "run" then
+			if animState.idleTrack and animState.idleTrack.IsPlaying then
+				animState.idleTrack:Stop(0.12)
+			end
+			if animState.fallTrack and animState.fallTrack.IsPlaying then
+				animState.fallTrack:Stop(0.12)
+			end
+			if animState.runTrack and not animState.runTrack.IsPlaying then
+				animState.runTrack:Play(0.12)
+			end
+		elseif desired == "idle" then
+			if animState.runTrack and animState.runTrack.IsPlaying then
+				animState.runTrack:Stop(0.15)
+			end
+			if animState.fallTrack and animState.fallTrack.IsPlaying then
+				animState.fallTrack:Stop(0.12)
+			end
+			if animState.idleTrack and not animState.idleTrack.IsPlaying then
+				animState.idleTrack:Play(0.15)
+			end
+		else
+			if animState.runTrack and animState.runTrack.IsPlaying then
+				animState.runTrack:Stop(0.15)
+			end
+			if animState.idleTrack and animState.idleTrack.IsPlaying then
+				animState.idleTrack:Stop(0.15)
+			end
+			if animState.fallTrack and not animState.fallTrack.IsPlaying then
+				animState.fallTrack:Play(0.15)
+			end
+		end
+	end
+
+	if desired == "run" and animState.runTrack then
+		animState.runTrack:AdjustSpeed(math.clamp(planarSpeed / 16.0, 0.55, 2.1))
+	end
+end
 
 local function getAssemblyMass(character: Model): number
 	local total = 0
@@ -53,12 +228,17 @@ function GravityController.new(
 	local localPlayer = Players.LocalPlayer
 	local currentDown: UnitAxis = "NegY"
 	local facingForward: Vec3 = { x = 0, y = 0, z = -1 }
+	local visualBasis: Basis3 = GravityMath.identityBasis()
+	local lastProcessedForcedSeq = -1
+
 	local leapCooldown = 0.0
 	local jumpDebounce = 0.0
 	local triggerDebounce = 0.0
 	local sprinting = false
 	local crouching = false
 	local jumpQueued = false
+	local animState: AnimState? = nil
+	local configuredHumanoid: Humanoid? = nil
 
 	local connections: { RBXScriptConnection } = {}
 	local activeRigAttachments: { Instance } = {}
@@ -78,12 +258,18 @@ function GravityController.new(
 	end
 
 	function controller.setDownAxis(_self: GravityControllerInstance, newDown: UnitAxis)
+		local newUp = GravityMath.axisToVec3(GravityMath.upAxisForDown(newDown))
 		if newDown == currentDown then
+			cameraController:setGravityUp(newUp)
 			return
 		end
 		local oldUp = GravityMath.axisToVec3(GravityMath.upAxisForDown(currentDown))
-		local newUp = GravityMath.axisToVec3(GravityMath.upAxisForDown(newDown))
-		facingForward = GravityMath.transportVectorAcrossUpChange(oldUp, newUp, facingForward)
+		facingForward = GravityMath.transportVectorAcrossUpChange(
+			oldUp,
+			newUp,
+			facingForward,
+			visualBasis.right
+		)
 		currentDown = newDown
 		localPlayer:SetAttribute("DownAxis", newDown)
 		cameraController:setGravityUp(newUp)
@@ -158,8 +344,7 @@ function GravityController.new(
 
 		local downVec = RobloxAdapter.toVector3(GravityMath.axisToVec3(targetDown))
 		if hitPos then
-			-- Pull gently toward claimed wall so landing feels crisp
-			rootPart.AssemblyLinearVelocity = downVec * 18
+			rootPart.AssemblyLinearVelocity = downVec * 22
 		end
 		return true
 	end
@@ -173,8 +358,22 @@ function GravityController.new(
 			return nil, nil, nil, nil
 		end
 
-		humanoid.PlatformStand = true
+		-- Lock Humanoid into Physics state so Roblox's C++ +Y gyro & Freefall pose never interfere!
+		if configuredHumanoid ~= humanoid then
+			configuredHumanoid = humanoid
+			for _, st in DISABLED_HUMANOID_STATES do
+				humanoid:SetStateEnabled(st, false)
+			end
+		end
 		humanoid.AutoRotate = false
+		humanoid.PlatformStand = false
+		if humanoid:GetState() ~= Enum.HumanoidStateType.Physics then
+			humanoid:ChangeState(Enum.HumanoidStateType.Physics)
+		end
+
+		if animState == nil or animState.character ~= character then
+			animState = setupSixAxisAnimator(character, humanoid)
+		end
 
 		local attachment = rootPart:FindFirstChild("EscherRootAttachment")
 		if not attachment or not attachment:IsA("Attachment") then
@@ -203,8 +402,9 @@ function GravityController.new(
 			newAo.Name = "EscherAlignOrientation"
 			newAo.Mode = Enum.OrientationAlignmentMode.OneAttachment
 			newAo.Attachment0 = attachment :: Attachment
-			newAo.MaxTorque = 1e7
-			newAo.Responsiveness = 38
+			newAo.RigidityEnabled = true
+			newAo.MaxTorque = math.huge
+			newAo.Responsiveness = 200
 			newAo.Parent = rootPart
 			ao = newAo
 			table.insert(activeRigAttachments, newAo)
@@ -246,10 +446,14 @@ function GravityController.new(
 	function controller.start(_self: GravityControllerInstance)
 		controller:stop()
 
+		local spawnAttr = localPlayer:GetAttribute("SpawnDownAxis")
+		if typeof(spawnAttr) == "string" and spawnAttr ~= "" then
+			currentDown = spawnAttr :: UnitAxis
+		end
+		local initUp = GravityMath.axisToVec3(GravityMath.upAxisForDown(currentDown))
+		visualBasis = GravityMath.basisFromUpAndForward(initUp, facingForward)
 		localPlayer:SetAttribute("DownAxis", currentDown)
-		cameraController:setGravityUp(
-			GravityMath.axisToVec3(GravityMath.upAxisForDown(currentDown))
-		)
+		cameraController:setGravityUp(initUp)
 
 		table.insert(
 			connections,
@@ -283,19 +487,16 @@ function GravityController.new(
 		table.insert(
 			connections,
 			localPlayer.CharacterAdded:Connect(function()
+				animState = nil
+				configuredHumanoid = nil
 				local attrDown = localPlayer:GetAttribute("SpawnDownAxis")
-				if typeof(attrDown) == "string" then
-					currentDown = attrDown :: UnitAxis
-				else
-					currentDown = "NegY"
-				end
-				localPlayer:SetAttribute("DownAxis", currentDown)
-				cameraController:setGravityUp(
-					GravityMath.axisToVec3(GravityMath.upAxisForDown(currentDown))
-				)
-				if onGravityChanged then
-					onGravityChanged(currentDown)
-				end
+				local nextDown: UnitAxis = if typeof(attrDown) == "string"
+						and attrDown ~= ""
+					then attrDown :: UnitAxis
+					else "NegY"
+				controller:setDownAxis(nextDown)
+				local upVec = GravityMath.axisToVec3(GravityMath.upAxisForDown(currentDown))
+				visualBasis = GravityMath.basisFromUpAndForward(upVec, facingForward)
 			end)
 		)
 
@@ -306,10 +507,16 @@ function GravityController.new(
 				jumpDebounce = math.max(0, jumpDebounce - dt)
 				triggerDebounce = math.max(0, triggerDebounce - dt)
 
-				-- Honor server-authoritative gravity teleports / respawns
+				-- Honor server-authoritative gravity teleports / respawns via monotonic sequence counter
+				local forcedSeq = localPlayer:GetAttribute("ForcedGravitySeq")
 				local forcedDown = localPlayer:GetAttribute("ForcedDownAxis")
-				if typeof(forcedDown) == "string" and forcedDown ~= "" then
-					localPlayer:SetAttribute("ForcedDownAxis", "")
+				if
+					typeof(forcedSeq) == "number"
+					and forcedSeq ~= lastProcessedForcedSeq
+					and typeof(forcedDown) == "string"
+					and forcedDown ~= ""
+				then
+					lastProcessedForcedSeq = forcedSeq
 					controller:setDownAxis(forcedDown :: UnitAxis)
 				end
 
@@ -335,26 +542,34 @@ function GravityController.new(
 
 				local rayParams = RaycastParams.new()
 				rayParams.FilterType = Enum.RaycastFilterType.Exclude
-				rayParams.FilterDescendantsInstances = { character }
+				local excludeList: { Instance } = { character }
+				local fx = Workspace:FindFirstChild("PerceptionFX")
+				if fx then
+					table.insert(excludeList, fx)
+				end
+				rayParams.FilterDescendantsInstances = excludeList
 				rayParams.IgnoreWater = true
 
-				local hipOffset = humanoid.HipHeight + rootPart.Size.Y * 0.5
+				local hipHeight = if humanoid.RigType == Enum.HumanoidRigType.R6
+					then 2.0
+					else math.max(humanoid.HipHeight, 1.8)
+				local hipOffset = hipHeight + rootPart.Size.Y * 0.5
 				local groundRayLen = hipOffset + GROUND_RAY_EXTRA
 				local groundHit =
 					Workspace:Raycast(rootPart.Position, downRbx * groundRayLen, rayParams)
 
-				-- Also check forward step probe so climbing folded Escher stairs transitions smoothly
 				local camForward, camRight = cameraController:getMoveDirections()
 				local fwdIn, rightIn = readMoveInput()
 				local rawWish = camForward * fwdIn + camRight * rightIn
 				local wishDir = if rawWish.Magnitude > 0.01 then rawWish.Unit else Vector3.zero
 
+				-- Check forward step probe & foot contact for Escher stair TargetDownAxis transitions
 				if triggerDebounce <= 0 then
 					local stepProbeHit: RaycastResult? = nil
 					if wishDir.Magnitude > 0.1 then
 						stepProbeHit = Workspace:Raycast(
-							rootPart.Position + wishDir * 2.2,
-							downRbx * (hipOffset + 2.4) + wishDir * 2.0,
+							rootPart.Position + wishDir * 2.0,
+							downRbx * (hipOffset + 2.6) + wishDir * 2.2,
 							rayParams
 						)
 					end
@@ -366,27 +581,32 @@ function GravityController.new(
 					if hitPart then
 						local stepTargetDown = hitPart:GetAttribute("TargetDownAxis")
 						if typeof(stepTargetDown) == "string" and stepTargetDown ~= currentDown then
-							triggerDebounce = 0.20
+							triggerDebounce = 0.22
 							controller:setDownAxis(stepTargetDown :: UnitAxis)
 							downVec3 = GravityMath.axisToVec3(currentDown)
 							upVec3 = GravityMath.scale(downVec3, -1)
 							downRbx = RobloxAdapter.toVector3(downVec3)
 							upRbx = RobloxAdapter.toVector3(upVec3)
+							groundHit = Workspace:Raycast(
+								rootPart.Position,
+								downRbx * groundRayLen,
+								rayParams
+							)
 						end
 					end
 				end
 
-				local isGrounded = groundHit ~= nil and groundHit.Distance <= (hipOffset + 0.9)
+				local isGrounded = groundHit ~= nil and groundHit.Distance <= (hipOffset + 1.05)
 				local currentVel = rootPart.AssemblyLinearVelocity
 				local verticalSpeed = currentVel:Dot(upRbx)
 				local verticalVel = upRbx * verticalSpeed
 
-				-- Maintain clean standing height above local floor so PlatformStand rig doesn't sink
-				if groundHit and verticalSpeed <= 2.0 then
-					local targetDist = hipOffset + 0.05
+				-- Stand cleanly at hipOffset above local floor/wall/ceiling
+				if groundHit and verticalSpeed <= 2.5 then
+					local targetDist = hipOffset + 0.04
 					local penetration = targetDist - groundHit.Distance
-					if penetration > -0.35 and penetration < 2.2 then
-						verticalVel = upRbx * math.clamp(penetration * 14.0, -8.0, 22.0)
+					if penetration > -0.45 and penetration < 2.5 then
+						verticalVel = upRbx * math.clamp(penetration * 16.0, -10.0, 24.0)
 						isGrounded = true
 					end
 				end
@@ -401,7 +621,7 @@ function GravityController.new(
 				local currentPlanarVel = currentVel - upRbx * currentVel:Dot(upRbx)
 				local accelRate = if isGrounded
 					then math.clamp(dt * 16.0, 0, 1)
-					else math.clamp(dt * 5.5, 0, 1)
+					else math.clamp(dt * 6.0, 0, 1)
 				local nextPlanarVel = currentPlanarVel:Lerp(desiredPlanarVel, accelRate)
 
 				if jumpQueued then
@@ -409,24 +629,51 @@ function GravityController.new(
 					if isGrounded and jumpDebounce <= 0 then
 						jumpDebounce = 0.22
 						verticalVel = upRbx * JUMP_IMPULSE_SPEED
+						isGrounded = false
 					elseif not isGrounded then
-						-- Mid-air Space doubles as intuitive Gravity Leap onto a nearby wall!
 						controller:tryGravityLeap()
 					end
 				end
 
 				rootPart.AssemblyLinearVelocity = nextPlanarVel + verticalVel
+				rootPart.AssemblyAngularVelocity = Vector3.zero
+
+				local planarSpeed = nextPlanarVel.Magnitude
 				localPlayer:SetAttribute(
 					"IsSprinting",
-					sprinting and wishDir.Magnitude > 0.2 and not crouching
+					sprinting and planarSpeed > 3.0 and not crouching
 				)
-				localPlayer:SetAttribute("IsMoving", wishDir.Magnitude > 0.2)
+				localPlayer:SetAttribute("IsMoving", planarSpeed > 1.0)
 
 				if wishDir.Magnitude > 0.05 then
 					facingForward = RobloxAdapter.fromVector3(wishDir)
+				else
+					-- Keep facing projected cleanly onto current floor plane
+					local projected = GravityMath.projectOntoPlane(facingForward, upVec3)
+					if GravityMath.length(projected) > 0.05 then
+						facingForward = GravityMath.normalize(projected)
+					end
 				end
-				local charBasis: Basis3 = GravityMath.basisFromUpAndForward(upVec3, facingForward)
-				alignOrientation.CFrame = RobloxAdapter.toCFrame({ x = 0, y = 0, z = 0 }, charBasis)
+
+				local desiredCharBasis: Basis3 =
+					GravityMath.basisFromUpAndForward(upVec3, facingForward)
+				visualBasis = GravityMath.slerpBasis(
+					visualBasis,
+					desiredCharBasis,
+					math.clamp(dt * 16.0, 0, 1)
+				)
+
+				-- Apply orientation rigidly to BOTH AlignOrientation and RootPart CFrame so ceiling/wall running is 100% locked
+				local rotCF = RobloxAdapter.toCFrame({ x = 0, y = 0, z = 0 }, visualBasis)
+				alignOrientation.CFrame = rotCF
+				rootPart.CFrame = RobloxAdapter.toCFrame(
+					RobloxAdapter.fromVector3(rootPart.Position),
+					visualBasis
+				)
+
+				if animState then
+					updateSixAxisAnimations(animState, isGrounded, planarSpeed)
+				end
 			end)
 		)
 	end
@@ -442,6 +689,8 @@ function GravityController.new(
 			end
 		end
 		table.clear(activeRigAttachments)
+		animState = nil
+		configuredHumanoid = nil
 	end
 
 	return controller :: GravityControllerInstance

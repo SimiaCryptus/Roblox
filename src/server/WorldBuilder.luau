@@ -7,6 +7,7 @@ local Workspace = game:GetService("Workspace")
 local GravityMath = require(ReplicatedStorage.Shared.GravityMath)
 local RobloxAdapter = require(ReplicatedStorage.Shared.RobloxAdapter)
 local RoomArchetypes = require(ReplicatedStorage.Shared.RoomArchetypes)
+local StateGraph = require(ReplicatedStorage.Shared.StateGraph)
 local Types = require(ReplicatedStorage.Shared.Types)
 
 type UnitAxis = Types.UnitAxis
@@ -206,38 +207,54 @@ local function buildWallFace(
 	end
 end
 
--- Build a 7-step 90-degree folded Escher corner staircase between orthogonal planes d1 and d2!
+-- Build a smooth 90-degree folded Escher corner staircase bridging inner floor d1 to wall/ceiling d2!
 local function buildQuarterEscherStair(
 	parent: Instance,
 	anchorCenter: Vec3,
 	d1: UnitAxis,
 	d2: UnitAxis,
 	lateralOffset: number,
-	radius: number
+	extent1: number,
+	extent2: number
 )
 	local v1 = GravityMath.axisToVec3(d1)
 	local v2 = GravityMath.axisToVec3(d2)
 	local lateral = GravityMath.normalize(GravityMath.cross(v1, v2))
 	local baseOrigin = GravityMath.add(anchorCenter, GravityMath.scale(lateral, lateralOffset))
 
-	local numSteps = 7
+	local maxExt = math.max(extent1, extent2)
+	local numSteps = if maxExt > 20 then 13 else 8
+	local arcLengthApprox = 0.5 * math.pi * (extent1 + extent2) * 0.5
+	local treadDepth = (arcLengthApprox / numSteps) + 1.6
+
 	for stepIdx = 1, numSteps do
-		local t = (stepIdx - 0.5) / numSteps
+		local t = 0.06 + 0.88 * ((stepIdx - 1) / math.max(1, numSteps - 1))
 		local theta = t * (math.pi * 0.5)
-		local radial = GravityMath.add(
-			GravityMath.scale(v1, math.cos(theta)),
-			GravityMath.scale(v2, math.sin(theta))
+
+		local stepPos = GravityMath.add(
+			baseOrigin,
+			GravityMath.add(
+				GravityMath.scale(v1, extent1 * math.cos(theta)),
+				GravityMath.scale(v2, extent2 * math.sin(theta))
+			)
 		)
-		local tangent = GravityMath.add(
-			GravityMath.scale(v1, -math.sin(theta)),
-			GravityMath.scale(v2, math.cos(theta))
+		local tangent = GravityMath.normalize(
+			GravityMath.add(
+				GravityMath.scale(v1, -extent1 * math.sin(theta)),
+				GravityMath.scale(v2, extent2 * math.cos(theta))
+			)
 		)
-		local stepUp = GravityMath.scale(radial, -1)
-		local stepPos = GravityMath.add(baseOrigin, GravityMath.scale(radial, radius))
+		local stepUp = GravityMath.normalize(GravityMath.cross(tangent, lateral))
+		-- Ensure stepUp points inward toward the room center (opposite the corner outward diagonal)
+		local inwardGuess = GravityMath.scale(GravityMath.add(v1, v2), -1)
+		if GravityMath.dot(stepUp, inwardGuess) < 0 then
+			stepUp = GravityMath.scale(stepUp, -1)
+		end
+
 		local stepBasis: Basis3 = {
 			right = lateral,
-			up = GravityMath.normalize(stepUp),
-			back = GravityMath.normalize(GravityMath.scale(tangent, -1)),
+			up = stepUp,
+			back = GravityMath.normalize(GravityMath.cross(lateral, stepUp)),
 		}
 
 		local targetDown: UnitAxis? = nil
@@ -247,14 +264,16 @@ local function buildQuarterEscherStair(
 			targetDown = d2
 		end
 
-		local stepColor = if stepIdx <= 3
+		local stepColor = if stepIdx <= math.floor(numSteps * 0.35)
 			then RobloxAdapter.axisSurfaceColor(d1)
-			elseif stepIdx >= 5 then RobloxAdapter.axisSurfaceColor(d2)
+			elseif stepIdx >= math.ceil(numSteps * 0.68) then RobloxAdapter.axisSurfaceColor(
+				d2
+			)
 			else RobloxAdapter.axisAccentColor(d2)
 
 		local stepPart = makePart(
 			`EscherStep_{d1}_{d2}_{stepIdx}`,
-			Vector3.new(6.8, 1.3, (radius * 1.65) / numSteps + 1.1),
+			Vector3.new(7.4, 1.35, treadDepth),
 			RobloxAdapter.toCFrame(stepPos, stepBasis),
 			stepColor,
 			Enum.Material.Marble,
@@ -514,18 +533,20 @@ function WorldBuilder.buildWorld(world: GeneratedWorld): Folder
 
 		-- 3. Build interior Escher Folded Stairways for each internal transition
 		local arch = RoomArchetypes.getById(room.archetypeId)
-		local stairRadius = if room.category == "Atrium" then cellSize * 0.88 else cellSize * 0.42
 		for idx, internal in arch.internalTransitions do
 			local d1 = GravityMath.rotateAxis(room.basis, internal.fromDown)
 			local d2 = GravityMath.rotateAxis(room.basis, internal.toDown)
+			local ext1 = StateGraph.innerHalfExtentAlong(room, d1, cellSize)
+			local ext2 = StateGraph.innerHalfExtentAlong(room, d2, cellSize)
 			local latOffset = ((idx % 3) - 1) * 4.2
 			if GravityMath.areOrthogonalAxes(d1, d2) then
-				buildQuarterEscherStair(roomFolder, roomCenter, d1, d2, latOffset, stairRadius)
+				buildQuarterEscherStair(roomFolder, roomCenter, d1, d2, latOffset, ext1, ext2)
 			else
 				-- 180-degree Twist180: build two 90-degree helical quarters around an orthogonal wall!
 				local midAxis = GravityMath.getOrthogonalAxes(d1)[1]
-				buildQuarterEscherStair(roomFolder, roomCenter, d1, midAxis, -3.5, stairRadius)
-				buildQuarterEscherStair(roomFolder, roomCenter, midAxis, d2, 3.5, stairRadius)
+				local extMid = StateGraph.innerHalfExtentAlong(room, midAxis, cellSize)
+				buildQuarterEscherStair(roomFolder, roomCenter, d1, midAxis, -3.5, ext1, extMid)
+				buildQuarterEscherStair(roomFolder, roomCenter, midAxis, d2, 3.5, extMid, ext2)
 			end
 		end
 

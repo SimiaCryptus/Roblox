@@ -151,11 +151,15 @@ function WardenService.createHooks(): MatchService.WardenHooks
 
 	local function teleportSoloPlayerAfterTag(player: Player, surfacePos: Vec3, downAxis: UnitAxis)
 		local upVec = GravityMath.scale(GravityMath.axisToVec3(downAxis), -1)
-		local spawnPos = GravityMath.add(surfacePos, GravityMath.scale(upVec, 4.0))
+		local spawnPos = GravityMath.add(surfacePos, GravityMath.scale(upVec, 3.6))
 		local orthos = GravityMath.getOrthogonalAxes(downAxis)
 		local basis = GravityMath.basisFromUpAndForward(upVec, GravityMath.axisToVec3(orthos[1]))
 
+		local prevSeq = player:GetAttribute("ForcedGravitySeq")
+		local nextSeq = (if typeof(prevSeq) == "number" then prevSeq else 0) + 1
+		player:SetAttribute("SpawnDownAxis", downAxis)
 		player:SetAttribute("ForcedDownAxis", downAxis)
+		player:SetAttribute("ForcedGravitySeq", nextSeq)
 		player:SetAttribute("DownAxis", downAxis)
 
 		local char = player.Character
@@ -164,6 +168,7 @@ function WardenService.createHooks(): MatchService.WardenHooks
 			if root and root:IsA("BasePart") then
 				root.CFrame = RobloxAdapter.toCFrame(spawnPos, basis)
 				root.AssemblyLinearVelocity = Vector3.zero
+				root.AssemblyAngularVelocity = Vector3.zero
 			end
 		end
 	end

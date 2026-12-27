@@ -171,9 +171,28 @@ function MatchRules.createMatch(
 		seekerCount = if #playerEntries >= 2 then 1 else 0
 	end
 
+	-- Prefer starting players on standard NegY floor so walking/leaping onto walls & ceilings feels intentional
+	local negYRooms: { Types.PlacedRoom } = {}
+	for _, r in world.rooms do
+		for _, wd in r.walkableDowns do
+			if wd == "NegY" then
+				table.insert(negYRooms, r)
+				break
+			end
+		end
+	end
+
 	for idx, entry in playerEntries do
-		local room = world.rooms[((idx - 1) % #world.rooms) + 1]
-		local spawnDown = room.walkableDowns[((idx - 1) % #room.walkableDowns) + 1]
+		local room = if #negYRooms > 0
+			then negYRooms[((idx - 1) % #negYRooms) + 1]
+			else world.rooms[((idx - 1) % #world.rooms) + 1]
+		local spawnDown: UnitAxis = room.walkableDowns[1]
+		for _, wd in room.walkableDowns do
+			if wd == "NegY" then
+				spawnDown = "NegY"
+				break
+			end
+		end
 		local role: PlayerRole = "Runner"
 
 		if mode == "CrownAndCoin" and idx == 1 and #playerEntries >= 2 then

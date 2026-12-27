@@ -111,15 +111,22 @@ function MatchService.new(initialSeed: number): MatchServiceInstance
 		return nil
 	end
 
+	local function pushForcedGravity(player: Player, downAxis: UnitAxis)
+		local prevSeq = player:GetAttribute("ForcedGravitySeq")
+		local nextSeq = (if typeof(prevSeq) == "number" then prevSeq else 0) + 1
+		player:SetAttribute("SpawnDownAxis", downAxis)
+		player:SetAttribute("ForcedDownAxis", downAxis)
+		player:SetAttribute("ForcedGravitySeq", nextSeq)
+		player:SetAttribute("DownAxis", downAxis)
+	end
+
 	local function teleportCharacterToSurface(player: Player, surfacePos: Vec3, downAxis: UnitAxis)
 		local upVec = GravityMath.scale(GravityMath.axisToVec3(downAxis), -1)
-		local spawnPos = GravityMath.add(surfacePos, GravityMath.scale(upVec, 4.0))
+		local spawnPos = GravityMath.add(surfacePos, GravityMath.scale(upVec, 3.6))
 		local orthos = GravityMath.getOrthogonalAxes(downAxis)
 		local basis = GravityMath.basisFromUpAndForward(upVec, GravityMath.axisToVec3(orthos[1]))
 
-		player:SetAttribute("SpawnDownAxis", downAxis)
-		player:SetAttribute("ForcedDownAxis", downAxis)
-		player:SetAttribute("DownAxis", downAxis)
+		pushForcedGravity(player, downAxis)
 
 		local char = player.Character
 		if char then
@@ -127,6 +134,7 @@ function MatchService.new(initialSeed: number): MatchServiceInstance
 			if root and root:IsA("BasePart") then
 				root.CFrame = RobloxAdapter.toCFrame(spawnPos, basis)
 				root.AssemblyLinearVelocity = Vector3.zero
+				root.AssemblyAngularVelocity = Vector3.zero
 			end
 		end
 	end
@@ -258,12 +266,11 @@ function MatchService.new(initialSeed: number): MatchServiceInstance
 		postRoundTimer = 0.0
 		lastReplicatedPingCount = 0
 
-		for idx, p in Players:GetPlayers() do
+		for _, p in Players:GetPlayers() do
 			local pid = tostring(p.UserId)
 			local ps = match.players[pid]
 			if ps then
-				local room = world.rooms[((idx - 1) % #world.rooms) + 1]
-				ps.roomId = room.id
+				local room = world.rooms[ps.roomId] or world.rooms[1]
 				local surfacePos = StateGraph.surfaceWorldPos(room, ps.downAxis, world.cellSize)
 				ps.position = surfacePos
 				teleportCharacterToSurface(p, surfacePos, ps.downAxis)
@@ -307,7 +314,19 @@ function MatchService.new(initialSeed: number): MatchServiceInstance
 			end
 
 			local room = match.world.rooms[1]
-			local spawnDown = room.walkableDowns[1]
+			local spawnDown: UnitAxis = room.walkableDowns[1]
+			for _, candidateRoom in match.world.rooms do
+				for _, wd in candidateRoom.walkableDowns do
+					if wd == "NegY" then
+						room = candidateRoom
+						spawnDown = "NegY"
+						break
+					end
+				end
+				if spawnDown == "NegY" then
+					break
+				end
+			end
 			local surfacePos = StateGraph.surfaceWorldPos(room, spawnDown, match.world.cellSize)
 			local ps: MatchRules.PlayerMatchState = {
 				playerId = pid,
@@ -467,9 +486,15 @@ function MatchService.new(initialSeed: number): MatchServiceInstance
 					ps.position = pos
 
 					-- Void-Catch Safety: prevent falling infinitely if clipped outside labyrinth bounds
-					if distToCellCenter > match.world.cellSize * 1.45 then
+					if distToCellCenter > match.world.cellSize * 2.15 then
 						local safeRoom = match.world.rooms[nearestRoomId] or match.world.rooms[1]
 						local safeDown = safeRoom.walkableDowns[1]
+						for _, wd in safeRoom.walkableDowns do
+							if wd == "NegY" then
+								safeDown = "NegY"
+								break
+							end
+						end
 						ps.downAxis = safeDown
 						local safePos =
 							StateGraph.surfaceWorldPos(safeRoom, safeDown, match.world.cellSize)
@@ -488,7 +513,7 @@ function MatchService.new(initialSeed: number): MatchServiceInstance
 					-- Check Polarity Curtain traps
 					local flippedTo = MatchRules.tryTriggerPolarityCurtain(match, pid, pos)
 					if flippedTo ~= nil then
-						player:SetAttribute("ForcedDownAxis", flippedTo)
+						pushForcedGravity(player, flippedTo)
 						if curtainsFolder then
 							for _, cPart in curtainsFolder:GetChildren() do
 								local cid = cPart:GetAttribute("CurtainId")
@@ -670,8 +695,8 @@ function MatchService.new(initialSeed: number): MatchServiceInstance
 													)
 												end
 											elseif outcome == "Infected" then
-												targetPlayer:SetAttribute(
-													"ForcedDownAxis",
+												pushForcedGravity(
+													targetPlayer,
 													targetState.downAxis
 												)
 											end

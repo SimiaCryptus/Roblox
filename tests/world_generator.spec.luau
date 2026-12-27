@@ -1,6 +1,7 @@
 --!strict
 
 local GravityMath = require("../src/shared/GravityMath")
+local MatchRules = require("../src/shared/MatchRules")
 local RoomArchetypes = require("../src/shared/RoomArchetypes")
 local StateGraph = require("../src/shared/StateGraph")
 local WorldGenerator = require("../src/shared/WorldGenerator")
@@ -119,6 +120,32 @@ local specs: { TestCase } = {
 				"Expected valid shortest path across orthogonal Atrium planes"
 			)
 			assert(path[1] == startKey and path[#path] == goalKey, "Path endpoints mismatch")
+		end,
+	},
+	{
+		name = "Multi-cell Atrium surface positions sit flush on outer walls and initial player spawns on NegY",
+		fn = function()
+			local world =
+				WorldGenerator.generate(20261227 + 104729, { targetRooms = 16, numAtriums = 2 })
+			local atrium = world.rooms[1]
+			local minB, maxB = StateGraph.roomBoundsWorld(atrium, world.cellSize)
+			local posCeiling = StateGraph.surfaceWorldPos(atrium, "PosY", world.cellSize)
+			local posFloor = StateGraph.surfaceWorldPos(atrium, "NegY", world.cellSize)
+			assert(
+				math.abs(posCeiling.y - (maxB.y - 1.5)) < 1e-4,
+				"PosY ceiling surface must sit 1.5 studs inside top AABB"
+			)
+			assert(
+				math.abs(posFloor.y - (minB.y + 1.5)) < 1e-4,
+				"NegY floor surface must sit 1.5 studs inside bottom AABB"
+			)
+
+			local match =
+				MatchRules.createMatch(world, { { id = "p1", name = "Player1" } }, "SoloHeist")
+			assert(
+				match.players["p1"].downAxis == "NegY",
+				"Initial Solo spawn should start grounded on NegY floor"
+			)
 		end,
 	},
 }
