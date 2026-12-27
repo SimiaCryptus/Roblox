@@ -89,6 +89,32 @@ function Coordinates.getHubPointer(
 	}
 end
 
+-- Computes the exact closest point on either Origin Hub plane H(0) (Z=0) or V(0) (X=0)
+-- from the given (sliceId, s), returning (destSliceId, destS, alignedCameraFacing).
+function Coordinates.closestPointOnOriginPlane(
+	sliceId: SliceId,
+	s: number,
+	currentCameraFacing: number
+): (SliceId, number, number)
+	local grid = Coordinates.toGrid3D(sliceId, s, 0)
+	local distToH0 = math.abs(grid.z)
+	local distToV0 = math.abs(grid.x)
+
+	if distToH0 <= distToV0 then
+		-- Closest plane is H(0) (Z = 0) at X = grid.x
+		local facing = if Coordinates.axisForFacing(currentCameraFacing) == "X"
+			then Coordinates.normalizeFacing(currentCameraFacing)
+			else 0
+		return Coordinates.horizontalSlice(0), grid.x, facing
+	else
+		-- Closest plane is V(0) (X = 0) at Z = grid.z
+		local facing = if Coordinates.axisForFacing(currentCameraFacing) == "Z"
+			then Coordinates.normalizeFacing(currentCameraFacing)
+			else 3
+		return Coordinates.verticalSlice(0), grid.z, facing
+	end
+end
+
 function Coordinates.intersectionKey(ix: number, iz: number): string
 	return `{ix},{iz}`
 end

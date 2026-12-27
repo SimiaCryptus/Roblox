@@ -113,18 +113,42 @@ local tests: { TestCase } = {
 			end
 			assert(multiJumps == 4, `Expected 4 consecutive mid-air MultiJumps, got {multiJumps}`)
 
-			-- 3. BigSize scales hitbox and absorbs 1 hit without losing health
+			-- 3. Sacrificial BigSize eats 1 hit WITHOUT losing health or clearing other buffs;
+			--    subsequent non-Big damage clears ALL persistent buffs!
 			sim.player.powerups.invincibleTimer = 0
+			sim:applyPowerup("Fireball")
+			sim:applyPowerup("MultiJump")
+			sim:applyPowerup("SuperSpeed")
 			sim:applyPowerup("BigSize")
 			assert(sim.player.height == Config.PLAYER_BIG_HEIGHT, "Expected BigSize height")
 			local healthBefore = sim.player.health
+
 			local goomba = sim:spawnEntity("Goomba", h1, sim.player.s + 0.2, sim.player.y, -1, nil)
 			sim.player.invulnTimer = 0
 			sim:step(neutralInput(), 1 / 60)
-			assert(not sim.player.powerups.isBig, "Expected BigSize to shrink on hit")
+			assert(not sim.player.powerups.isBig, "Expected sacrificial BigSize to be consumed")
 			assert(
 				sim.player.health == healthBefore,
 				"Expected BigSize hit absorption to protect hearts"
+			)
+			assert(
+				sim.player.powerups.hasFireball
+					and sim.player.powerups.hasMultiJump
+					and sim.player.powerups.hasSuperSpeed,
+				"Sacrificial BigSize must NOT clear other active buffs on that hit"
+			)
+
+			-- Now take a non-Big hit: must clear ALL persistent buffs and cost 1 life
+			sim.player.invulnTimer = 0
+			goomba.s = sim.player.s + 0.1
+			goomba.y = sim.player.y
+			sim:step(neutralInput(), 1 / 60)
+			assert(sim.player.health == healthBefore - 1, "Expected non-Big hit to cost 1 life")
+			assert(
+				not sim.player.powerups.hasFireball
+					and not sim.player.powerups.hasMultiJump
+					and not sim.player.powerups.hasSuperSpeed,
+				"Non-Big damage must clear all persistent buffs"
 			)
 			goomba.alive = false
 
@@ -167,6 +191,48 @@ local tests: { TestCase } = {
 			assert(
 				droppedPowerup and #sim.powerupDrops >= 1,
 				"Expected defeated interdimensional enemy to drop a random powerup"
+			)
+		end,
+	},
+	{
+		name = "Losing all 3 lives warps player to the closest point on an Origin Hub plane",
+		fn = function()
+			-- Case A: On H(1) (Z=24) at X=60 -> closer to H(0) (dist 24) than V(0) (dist 60)
+			local sim = WorldSimulation.new(Config.DEFAULT_WORLD_SEED)
+			sim.entities = {}
+			local h1 = Coordinates.horizontalSlice(Coordinates.latticeToTile(1))
+			sim.player.sliceId = h1
+			sim.player.s = 60
+			sim.player.y = 5
+			sim.player.health = 1
+			sim.player.invulnTimer = 0
+
+			local hazardEnemy = sim:spawnEntity("Goomba", h1, 60.1, 5, -1, nil)
+			sim:step(neutralInput(), 1 / 60)
+			assert(
+				Coordinates.slicesEqual(sim.player.sliceId, Coordinates.horizontalSlice(0)),
+				"Expected death at (60, 24) to warp to closest origin plane H(0)"
+			)
+			assert(
+				math.abs(sim.player.s - 60) < 1.0,
+				`Expected warp to closest X=60 on H(0), got {sim.player.s}`
+			)
+			assert(
+				sim.player.health == Config.PLAYER_MAX_HEALTH,
+				"Expected full lives restored on warp"
+			)
+			hazardEnemy.alive = false
+
+			-- Case B: Pure math check on V(1) (X=24) at Z=70 -> closer to V(0) (dist 24) than H(0) (dist 70)
+			local destSlice, destS, destFacing =
+				Coordinates.closestPointOnOriginPlane(Coordinates.verticalSlice(24), 70, 1)
+			assert(
+				Coordinates.slicesEqual(destSlice, Coordinates.verticalSlice(0)) and destS == 70,
+				"Expected closest point from (24, 70) to be V(0) at s=70"
+			)
+			assert(
+				Coordinates.axisForFacing(destFacing) == "Z",
+				"Expected camera facing aligned with V(0)"
 			)
 		end,
 	},

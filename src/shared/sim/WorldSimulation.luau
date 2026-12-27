@@ -173,11 +173,11 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 		reachedLandmarks = {},
 		powerups = {
 			isBig = false,
-			fireballTimer = 0,
+			hasFireball = false,
 			fireCooldownTimer = 0,
 			invincibleTimer = 0,
-			multiJumpTimer = 0,
-			superSpeedTimer = 0,
+			hasMultiJump = false,
+			hasSuperSpeed = false,
 		},
 	}
 
@@ -227,13 +227,13 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 			p.width = Config.PLAYER_BIG_WIDTH
 			p.height = Config.PLAYER_BIG_HEIGHT
 		elseif kind == "Fireball" then
-			pw.fireballTimer = math.max(pw.fireballTimer, Config.POWERUP_FIREBALL_DURATION)
+			pw.hasFireball = true
 		elseif kind == "Invincible" then
 			pw.invincibleTimer = math.max(pw.invincibleTimer, Config.POWERUP_INVINCIBLE_DURATION)
 		elseif kind == "MultiJump" then
-			pw.multiJumpTimer = math.max(pw.multiJumpTimer, Config.POWERUP_MULTIJUMP_DURATION)
+			pw.hasMultiJump = true
 		elseif kind == "SuperSpeed" then
-			pw.superSpeedTimer = math.max(pw.superSpeedTimer, Config.POWERUP_SUPERSPEED_DURATION)
+			pw.hasSuperSpeed = true
 		end
 		p.score += 150
 	end
@@ -628,31 +628,43 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 
 		local p = self.player
 
+		local function clearAllBuffs()
+			p.powerups.isBig = false
+			p.powerups.hasFireball = false
+			p.powerups.hasMultiJump = false
+			p.powerups.hasSuperSpeed = false
+			p.powerups.invincibleTimer = 0
+			p.width = Config.PLAYER_WIDTH
+			p.height = Config.PLAYER_HEIGHT
+		end
+
 		local function respawnPlayer()
-			local safeGx = Coordinates.latticeToTile(p.lastSafeIx)
-			local safeGz = Coordinates.latticeToTile(p.lastSafeIz)
-			if p.sliceId.axis == "X" then
-				p.sliceId = Coordinates.horizontalSlice(safeGz)
-				p.s = safeGx
-			else
-				p.sliceId = Coordinates.verticalSlice(safeGx)
-				p.s = safeGz
-			end
-			p.y = p.lastSafeGroundY + 1
+			-- When all 3 lives are lost, warp to the closest point on an Origin Hub plane (H(0) or V(0))
+			local destSlice, destS, destFacing =
+				Coordinates.closestPointOnOriginPlane(p.sliceId, p.s, p.cameraFacing)
+			p.sliceId = destSlice
+			p.s = destS
+			p.y = Config.HUB_GROUND_Y + 1
 			p.vs = 0
 			p.vy = 0
 			p.onGround = true
+			p.cameraFacing = destFacing
+			p.facingDir = Coordinates.screenRightSign(destFacing)
 			p.health = p.maxHealth
 			p.invulnTimer = Config.POST_HIT_INVULN_TIME
-			p.powerups.isBig = false
-			p.width = Config.PLAYER_WIDTH
-			p.height = Config.PLAYER_HEIGHT
+			clearAllBuffs()
+
+			local nearestLattice = Coordinates.tileToNearestLattice(destS)
+			p.lastSafeIx = if destSlice.axis == "X" then nearestLattice else 0
+			p.lastSafeIz = if destSlice.axis == "Z" then nearestLattice else 0
+			p.lastSafeGroundY = Config.HUB_GROUND_Y
+
 			emit({
 				kind = "PlayerRespawned",
 				sliceId = p.sliceId,
 				s = p.s,
 				y = p.y,
-				detail = nil,
+				detail = Coordinates.sliceDisplayName(destSlice),
 			})
 		end
 
@@ -661,7 +673,7 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 				return
 			end
 			if p.powerups.isBig then
-				-- Big-Size absorbs 1 hit and shrinks safely back to normal
+				-- Big-Size is sacrificial: absorbs 1 hit without losing health or clearing other buffs!
 				p.powerups.isBig = false
 				p.width = Config.PLAYER_WIDTH
 				p.height = Config.PLAYER_HEIGHT
@@ -677,6 +689,9 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 				})
 				return
 			end
+
+			-- Without sacrificial Big-Size, damage clears all persistent buffs and costs 1 life
+			clearAllBuffs()
 			p.health -= 1
 			p.invulnTimer = Config.POST_HIT_INVULN_TIME
 			p.vy = 10.5
@@ -693,22 +708,13 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 			end
 		end
 
-		-- Tick player powerup timers
+		-- Tick timed powerup & fire cooldown (Invincible is timed; other buffs persist until damage)
 		local pw = p.powerups
-		if pw.fireballTimer > 0 then
-			pw.fireballTimer = math.max(0, pw.fireballTimer - dt)
-		end
 		if pw.fireCooldownTimer > 0 then
 			pw.fireCooldownTimer = math.max(0, pw.fireCooldownTimer - dt)
 		end
 		if pw.invincibleTimer > 0 then
 			pw.invincibleTimer = math.max(0, pw.invincibleTimer - dt)
-		end
-		if pw.multiJumpTimer > 0 then
-			pw.multiJumpTimer = math.max(0, pw.multiJumpTimer - dt)
-		end
-		if pw.superSpeedTimer > 0 then
-			pw.superSpeedTimer = math.max(0, pw.superSpeedTimer - dt)
 		end
 
 		-- 1. Step Player OR 5-Beat Flag Transition Timeline
@@ -734,7 +740,7 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 			end
 
 			-- Fireball throwing when Fireball powerup is active
-			if input.firePressed and pw.fireballTimer > 0 and pw.fireCooldownTimer <= 0 then
+			if input.firePressed and pw.hasFireball and pw.fireCooldownTimer <= 0 then
 				local activeCount = 0
 				for _, fb in self.fireballs do
 					if fb.alive then
@@ -898,6 +904,7 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 			end
 
 			if outcome.fellInPit then
+				clearAllBuffs()
 				p.health -= 1
 				if p.health <= 0 then
 					respawnPlayer()

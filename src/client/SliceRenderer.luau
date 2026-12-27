@@ -4,6 +4,8 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
+local AvatarAnimator = require(script.Parent.AvatarAnimator)
+local AvatarEffects = require(script.Parent.AvatarEffects)
 local Config = require(ReplicatedStorage.Shared.Config)
 local Coordinates = require(ReplicatedStorage.Shared.math.Coordinates)
 local EnemyModels = require(script.Parent.EnemyModels)
@@ -17,6 +19,7 @@ type EntityState = Types.EntityState
 type IntersectionSpec = Types.IntersectionSpec
 type PowerupKind = Types.PowerupKind
 type RigVisual = EnemyModels.RigVisual
+type SimEvent = Types.SimEvent
 type SliceId = Types.SliceId
 type SpanData = Types.SpanData
 type TileKind = Types.TileKind
@@ -105,7 +108,8 @@ export type RendererInstance = {
 		self: RendererInstance,
 		sim: WorldSim,
 		dt: number,
-		peers: { [number]: PeerSnapshot }?
+		peers: { [number]: PeerSnapshot }?,
+		events: { SimEvent }?
 	) -> (),
 	destroy: (self: RendererInstance) -> (),
 }
@@ -260,17 +264,8 @@ function SliceRenderer.new(): RendererInstance
 	fireballsFolder.Name = "Fireballs"
 	fireballsFolder.Parent = worldFolder
 
-	-- Glowing Powerup Aura Ring positioned around the local player's real Roblox avatar
-	local playerAuraRing = makePart(
-		"PlayerPowerupAura",
-		Vector3.new(0.42, 4.6, 4.6),
-		CFrame.new(0, -100, 0) * CFrame.Angles(0, 0, math.pi * 0.5),
-		Color3.fromRGB(255, 224, 64),
-		Enum.Material.Neon,
-		worldFolder
-	)
-	playerAuraRing.Shape = Enum.PartType.Cylinder
-	playerAuraRing.Transparency = 1
+	local avatarAnimator = AvatarAnimator.new()
+	local avatarEffects = AvatarEffects.new()
 
 	local spanVisuals: { [string]: SpanVisual } = {}
 	local flagVisuals: { [string]: FlagVisual } = {}
@@ -678,7 +673,8 @@ function SliceRenderer.new(): RendererInstance
 		_self: RendererInstance,
 		sim: WorldSim,
 		dt: number,
-		peers: { [number]: PeerSnapshot }?
+		peers: { [number]: PeerSnapshot }?,
+		events: { SimEvent }?
 	)
 		animClock += dt
 
@@ -947,46 +943,20 @@ function SliceRenderer.new(): RendererInstance
 			end
 
 			local footOffset = computeAvatarFootOffset(character)
-			local leanAngle = math.clamp(math.abs(p.vs) * 0.014, 0, 0.24)
-			local runBob = if p.onGround and math.abs(p.vs) > 0.5
-				then math.abs(math.sin(animClock * 15)) * 0.32
-				else 0
-			local pivotPos = basePos + Vector3.new(0, footOffset + runBob, 0)
+			local leanAngle = math.clamp(math.abs(p.vs) * 0.012, 0, 0.22)
+			local pivotPos = basePos + Vector3.new(0, footOffset, 0)
 			local avatarCf = CFrame.lookAt(pivotPos, pivotPos + forward)
 				* CFrame.Angles(-leanAngle, 0, 0)
 			character:PivotTo(avatarCf)
+
+			-- Drive real R15/R6 Run/Idle/Jump/Fall animations and Highlight/Particle shader FX!
+			avatarAnimator:update(character, p.onGround, p.vs, p.vy)
+			avatarEffects:update(character, p, events or {}, animClock, dt)
 
 			local blinkHide = p.invulnTimer > 0
 				and p.powerups.invincibleTimer <= 0
 				and (math.floor(animClock * 18) % 2 == 0)
 			setCharacterLocalTransparency(character, if blinkHide then 0.65 else 0)
-		end
-
-		-- Powerup Aura Ring around player avatar
-		local pw = p.powerups
-		if pw.invincibleTimer > 0 then
-			local hue = (animClock * 1.8) % 1
-			playerAuraRing.Color = Color3.fromHSV(hue, 0.9, 1)
-			playerAuraRing.Transparency = 0.2
-			playerAuraRing.CFrame = CFrame.new(basePos + Vector3.new(0, 1.5, 0))
-				* CFrame.Angles(0, animClock * 4, math.pi * 0.5)
-		elseif pw.fireballTimer > 0 then
-			playerAuraRing.Color = Color3.fromRGB(255, 96, 36)
-			playerAuraRing.Transparency = 0.35
-			playerAuraRing.CFrame = CFrame.new(basePos + Vector3.new(0, 0.4, 0))
-				* CFrame.Angles(0, animClock * 3, math.pi * 0.5)
-		elseif pw.superSpeedTimer > 0 then
-			playerAuraRing.Color = Color3.fromRGB(255, 236, 56)
-			playerAuraRing.Transparency = 0.35
-			playerAuraRing.CFrame = CFrame.new(basePos + Vector3.new(0, 0.4, 0))
-				* CFrame.Angles(0, animClock * 5, math.pi * 0.5)
-		elseif pw.multiJumpTimer > 0 then
-			playerAuraRing.Color = Color3.fromRGB(98, 240, 255)
-			playerAuraRing.Transparency = 0.35
-			playerAuraRing.CFrame = CFrame.new(basePos + Vector3.new(0, 0.4, 0))
-				* CFrame.Angles(0, animClock * 2.5, math.pi * 0.5)
-		else
-			playerAuraRing.Transparency = 1
 		end
 
 		-- 5. Sync Social Hub & Cross-Slice Multiplayer Peers' Real Default Roblox Avatars
@@ -1014,6 +984,8 @@ function SliceRenderer.new(): RendererInstance
 	end
 
 	function renderer.destroy(_self: RendererInstance)
+		avatarAnimator:destroy()
+		avatarEffects:destroy()
 		worldFolder:Destroy()
 	end
 

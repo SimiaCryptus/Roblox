@@ -144,11 +144,11 @@ export type PlayerInput = {
 
 export type PlayerPowerups = {
 	isBig: boolean,
-	fireballTimer: number,
+	hasFireball: boolean,
 	fireCooldownTimer: number,
 	invincibleTimer: number,
-	multiJumpTimer: number,
-	superSpeedTimer: number,
+	hasMultiJump: boolean,
+	hasSuperSpeed: boolean,
 }
 
 export type PlayerState = {

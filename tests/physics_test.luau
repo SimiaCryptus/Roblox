@@ -45,11 +45,11 @@ local function makeTestPlayer(s: number, y: number): PlayerState
 		reachedLandmarks = {},
 		powerups = {
 			isBig = false,
-			fireballTimer = 0,
+			hasFireball = false,
 			fireCooldownTimer = 0,
 			invincibleTimer = 0,
-			multiJumpTimer = 0,
-			superSpeedTimer = 0,
+			hasMultiJump = false,
+			hasSuperSpeed = false,
 		},
 	}
 end

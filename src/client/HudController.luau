@@ -3,6 +3,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local Config = require(ReplicatedStorage.Shared.Config)
 local Coordinates = require(ReplicatedStorage.Shared.math.Coordinates)
 local IntersectionRules = require(ReplicatedStorage.Shared.world.IntersectionRules)
 local TransitionController = require(script.Parent.TransitionController)
@@ -26,7 +27,7 @@ export type HudInstance = {
 
 local HudController = {}
 
-local MINIMAP_RADIUS = 2 -- 5x5 lattice grid around player
+local MINIMAP_POOL_RADIUS = 3 -- 7x7 pooled lattice grid smoothly clipped inside a 5x5 window
 
 local function addCorner(parent: GuiObject, radius: number)
 	local c = Instance.new("UICorner")
@@ -133,35 +134,51 @@ function HudController.new(): HudInstance
 	addCorner(powerupBar, 8)
 	addStroke(powerupBar, Color3.fromRGB(255, 198, 72), 1.4)
 
-	-- 2. Top-Right 5x5 Topological Lattice Minimap
+	-- 2. Top-Right Smooth-Scrolling 2D Slice Minimap + Rotating Origin (0,0) Arrow
 	local mapCard = Instance.new("Frame")
 	mapCard.Name = "LatticeMap"
-	mapCard.Position = UDim2.new(1, -176, 0, 48)
-	mapCard.Size = UDim2.fromOffset(156, 172)
+	mapCard.Position = UDim2.new(1, -184, 0, 48)
+	mapCard.Size = UDim2.fromOffset(164, 196)
 	mapCard.BackgroundColor3 = Color3.fromRGB(16, 20, 30)
-	mapCard.BackgroundTransparency = 0.18
+	mapCard.BackgroundTransparency = 0.16
 	mapCard.BorderSizePixel = 0
 	mapCard.Parent = gui
 	addCorner(mapCard, 12)
 	addStroke(mapCard, Color3.fromRGB(82, 102, 142), 1.5)
 
 	local mapTitle = Instance.new("TextLabel")
-	mapTitle.Position = UDim2.fromOffset(0, 6)
+	mapTitle.Position = UDim2.fromOffset(0, 5)
 	mapTitle.Size = UDim2.new(1, 0, 0, 18)
 	mapTitle.BackgroundTransparency = 1
 	mapTitle.Font = Enum.Font.GothamBold
 	mapTitle.TextSize = 11
 	mapTitle.TextColor3 = Color3.fromRGB(166, 186, 218)
-	mapTitle.Text = "2D SLICE TOPOLOGY (+N ↑)"
+	mapTitle.Text = "2D SLICE MAP (+N ↑)"
 	mapTitle.Parent = mapCard
+
+	-- Clipped viewport for smooth sub-pixel scrolling
+	local mapViewport = Instance.new("Frame")
+	mapViewport.Name = "Viewport"
+	mapViewport.Position = UDim2.fromOffset(10, 26)
+	mapViewport.Size = UDim2.fromOffset(144, 140)
+	mapViewport.BackgroundColor3 = Color3.fromRGB(12, 16, 25)
+	mapViewport.BackgroundTransparency = 0.25
+	mapViewport.BorderSizePixel = 0
+	mapViewport.ClipsDescendants = true
+	mapViewport.Parent = mapCard
+	addCorner(mapViewport, 8)
+
+	local mapCenterX = 72
+	local mapCenterY = 70
+	local cellStep = 28
 
 	local activeSliceLine = Instance.new("Frame")
 	activeSliceLine.Name = "ActiveSliceHighlight"
 	activeSliceLine.BackgroundColor3 = Color3.fromRGB(246, 152, 68)
-	activeSliceLine.BackgroundTransparency = 0.45
+	activeSliceLine.BackgroundTransparency = 0.48
 	activeSliceLine.BorderSizePixel = 0
-	activeSliceLine.Parent = mapCard
-	addCorner(activeSliceLine, 3)
+	activeSliceLine.ZIndex = 1
+	activeSliceLine.Parent = mapViewport
 
 	type MapNodeWidget = {
 		dot: Frame,
@@ -169,39 +186,33 @@ function HudController.new(): HudInstance
 		vBar: Frame,
 	}
 	local mapGrid: { [string]: MapNodeWidget } = {}
-	local gridOriginX = 24
-	local gridOriginY = 36
-	local cellStep = 27
 
-	for dz = -MINIMAP_RADIUS, MINIMAP_RADIUS do
-		for dx = -MINIMAP_RADIUS, MINIMAP_RADIUS do
-			-- Screen Y increases downward, so +Z (North) is placed toward top (-dz)
-			local px = gridOriginX + (dx + MINIMAP_RADIUS) * cellStep
-			local py = gridOriginY + (MINIMAP_RADIUS - dz) * cellStep
-
+	for dz = -MINIMAP_POOL_RADIUS, MINIMAP_POOL_RADIUS do
+		for dx = -MINIMAP_POOL_RADIUS, MINIMAP_POOL_RADIUS do
 			local hBar = Instance.new("Frame")
-			hBar.Position = UDim2.fromOffset(px + 5, py + 2)
-			hBar.Size = UDim2.fromOffset(cellStep - 4, 3)
+			hBar.Size = UDim2.fromOffset(cellStep, 3)
+			hBar.AnchorPoint = Vector2.new(0, 0.5)
 			hBar.BackgroundColor3 = Color3.fromRGB(72, 88, 118)
 			hBar.BorderSizePixel = 0
-			hBar.Visible = (dx < MINIMAP_RADIUS)
-			hBar.Parent = mapCard
+			hBar.ZIndex = 2
+			hBar.Parent = mapViewport
 
 			local vBar = Instance.new("Frame")
-			vBar.Position = UDim2.fromOffset(px + 2, py - cellStep + 7)
-			vBar.Size = UDim2.fromOffset(3, cellStep - 4)
+			vBar.Size = UDim2.fromOffset(3, cellStep)
+			vBar.AnchorPoint = Vector2.new(0.5, 1)
 			vBar.BackgroundColor3 = Color3.fromRGB(72, 88, 118)
 			vBar.BorderSizePixel = 0
-			vBar.Visible = (dz < MINIMAP_RADIUS)
-			vBar.Parent = mapCard
+			vBar.ZIndex = 2
+			vBar.Parent = mapViewport
 
 			local dot = Instance.new("Frame")
-			dot.Position = UDim2.fromOffset(px - 3, py - 3)
-			dot.Size = UDim2.fromOffset(12, 12)
+			dot.Size = UDim2.fromOffset(10, 10)
+			dot.AnchorPoint = Vector2.new(0.5, 0.5)
 			dot.BackgroundColor3 = Color3.fromRGB(110, 124, 152)
 			dot.BorderSizePixel = 0
-			dot.Parent = mapCard
-			addCorner(dot, 6)
+			dot.ZIndex = 3
+			dot.Parent = mapViewport
+			addCorner(dot, 5)
 
 			mapGrid[`{dx},{dz}`] = {
 				dot = dot,
@@ -210,6 +221,46 @@ function HudController.new(): HudInstance
 			}
 		end
 	end
+
+	-- Fixed center Player Marker (the world scrolls smoothly underneath!)
+	local playerDot = Instance.new("Frame")
+	playerDot.Name = "PlayerMarker"
+	playerDot.Position = UDim2.fromOffset(mapCenterX, mapCenterY)
+	playerDot.Size = UDim2.fromOffset(12, 12)
+	playerDot.AnchorPoint = Vector2.new(0.5, 0.5)
+	playerDot.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	playerDot.BorderSizePixel = 0
+	playerDot.ZIndex = 6
+	playerDot.Parent = mapViewport
+	addCorner(playerDot, 6)
+	addStroke(playerDot, Color3.fromRGB(24, 32, 48), 2)
+
+	-- Rotating Golden Arrow on the Minimap Rim pointing directly back to Origin (0, 0)
+	local originArrow = Instance.new("TextLabel")
+	originArrow.Name = "OriginArrow"
+	originArrow.Size = UDim2.fromOffset(22, 22)
+	originArrow.AnchorPoint = Vector2.new(0.5, 0.5)
+	originArrow.BackgroundTransparency = 1
+	originArrow.Font = Enum.Font.GothamBlack
+	originArrow.TextSize = 18
+	originArrow.TextColor3 = Color3.fromRGB(255, 220, 68)
+	originArrow.TextStrokeTransparency = 0.25
+	originArrow.TextStrokeColor3 = Color3.fromRGB(24, 18, 8)
+	originArrow.Text = "➤"
+	originArrow.ZIndex = 8
+	originArrow.Visible = false
+	originArrow.Parent = mapViewport
+
+	local originFooter = Instance.new("TextLabel")
+	originFooter.Name = "OriginFooter"
+	originFooter.Position = UDim2.fromOffset(6, 170)
+	originFooter.Size = UDim2.new(1, -12, 0, 20)
+	originFooter.BackgroundTransparency = 1
+	originFooter.Font = Enum.Font.GothamBold
+	originFooter.TextSize = 11
+	originFooter.TextColor3 = Color3.fromRGB(255, 222, 108)
+	originFooter.Text = "⌂ AT ORIGIN (0, 0)"
+	originFooter.Parent = mapCard
 
 	-- 3. Bottom-Center Flag Interaction Prompt
 	local promptFrame = Instance.new("Frame")
@@ -280,23 +331,28 @@ function HudController.new(): HudInstance
 	)
 		local p = sim.player
 
-		-- Process high-priority event toasts (Landmark discoveries & Hunter ambushes!)
+		-- Process high-priority event toasts
 		for _, ev in events do
 			if ev.kind == "LandmarkReached" then
 				toastTimer = 3.2
 				toastTitleText = `★ {ev.detail or "LANDMARK"} REACHED!`
 				toastSubText = "TOPOLOGICAL BEACON SYNCHRONIZED (+500 SCORE)"
 				toastColor = Color3.fromRGB(98, 246, 255)
+			elseif ev.kind == "PlayerRespawned" then
+				toastTimer = 3.0
+				toastTitleText = `⌂ WARPED TO ORIGIN HUB {ev.detail or "H(0)"}`
+				toastSubText = "OUT OF LIVES — RESTORED AT CLOSEST ORIGIN PLANE"
+				toastColor = Color3.fromRGB(255, 224, 112)
 			elseif ev.kind == "PowerupCollected" then
 				toastTimer = 2.4
 				local detail = ev.detail or "Powerup"
 				if detail == "Fireball" then
 					toastTitleText = "🔥 FIREBALLS ACTIVE!"
-					toastSubText = "PRESS [F / SHIFT / CLICK] TO THROW BOUNCING FIREBALLS"
+					toastSubText = "PRESS [F / SHIFT / CLICK] · KEPT UNTIL DAMAGED"
 					toastColor = Color3.fromRGB(255, 138, 64)
 				elseif detail == "BigSize" then
-					toastTitleText = "🍄 BIG SIZE ACTIVE!"
-					toastSubText = "SMASH BRICKS FROM BELOW & ABSORB 1 EXTRA HIT"
+					toastTitleText = "🍄 BIG SIZE SHIELD!"
+					toastSubText = "SMASH BRICKS & ABSORB 1 HIT WITHOUT LOSING BUFFS"
 					toastColor = Color3.fromRGB(255, 108, 108)
 				elseif detail == "Invincible" then
 					toastTitleText = "★ STAR INVINCIBILITY!"
@@ -304,11 +360,11 @@ function HudController.new(): HudInstance
 					toastColor = Color3.fromRGB(255, 238, 92)
 				elseif detail == "MultiJump" then
 					toastTitleText = "🪽 UNLIMITED MULTI-JUMP!"
-					toastSubText = "PRESS [SPACE] REPEATEDLY IN MID-AIR TO FLY"
+					toastSubText = "PRESS [SPACE] REPEATEDLY IN MID-AIR · KEPT UNTIL DAMAGED"
 					toastColor = Color3.fromRGB(110, 244, 255)
 				elseif detail == "SuperSpeed" then
 					toastTitleText = "⚡ SUPER SPEED ACTIVE!"
-					toastSubText = "TURBO SPRINT & BOOSTED JUMP MOMENTUM"
+					toastSubText = "TURBO SPRINT & BOOSTED JUMP · KEPT UNTIL DAMAGED"
 					toastColor = Color3.fromRGB(255, 242, 102)
 				end
 			elseif ev.kind == "PowerupDropped" then
@@ -358,7 +414,7 @@ function HudController.new(): HudInstance
 				elseif hubPtr.screenDir > 0 then "▶"
 				else "●"
 			hubPointerBadge.Text =
-				`⌂ SAFE HUB (LEVEL SELECT) · Plaza {arrow} {hubPtr.distanceTiles}t`
+				`⌂ SAFE HUB (LEVEL SELECT) · Origin {arrow} {hubPtr.distanceTiles}t`
 			hubPointerBadge.BackgroundColor3 = Color3.fromRGB(44, 102, 74)
 			hubPointerBadge.TextColor3 = Color3.fromRGB(232, 255, 238)
 		else
@@ -393,106 +449,127 @@ function HudController.new(): HudInstance
 		statsRow.Text =
 			string.format("%s   ● %02d   ★ %d   %06d", hearts, p.coins, landmarkCount, p.score)
 
-		-- Update Active Powerups Strip
+		-- Update Active Powerups Strip (persistent buffs + timed Starman)
 		local pw = p.powerups
 		local activeTags: { string } = {}
 		if pw.isBig then
 			table.insert(activeTags, "🍄 BIG")
 		end
-		if pw.fireballTimer > 0 then
-			table.insert(
-				activeTags,
-				string.format("🔥 FIRE %ds [F]", math.ceil(pw.fireballTimer))
-			)
+		if pw.hasFireball then
+			table.insert(activeTags, "🔥 FIRE [F]")
+		end
+		if pw.hasMultiJump then
+			table.insert(activeTags, "🪽 MULTI-JUMP")
+		end
+		if pw.hasSuperSpeed then
+			table.insert(activeTags, "⚡ SPEED")
 		end
 		if pw.invincibleTimer > 0 then
 			table.insert(activeTags, string.format("★ STAR %ds", math.ceil(pw.invincibleTimer)))
 		end
-		if pw.multiJumpTimer > 0 then
-			table.insert(activeTags, string.format("🪽 FLY %ds", math.ceil(pw.multiJumpTimer)))
-		end
-		if pw.superSpeedTimer > 0 then
-			table.insert(activeTags, string.format("⚡ SPD %ds", math.ceil(pw.superSpeedTimer)))
-		end
 		if #activeTags > 0 then
 			powerupBar.Visible = true
-			powerupBar.Text = table.concat(activeTags, "  ·  ")
+			powerupBar.Text = table.concat(activeTags, " · ")
 		else
 			powerupBar.Visible = false
 		end
 
-		-- Update Top-Right 5x5 Topological Lattice Minimap
-		local centerIx = if p.sliceId.axis == "X"
-			then Coordinates.tileToNearestLattice(p.s)
-			else Coordinates.tileToNearestLattice(p.sliceId.index)
-		local centerIz = if p.sliceId.axis == "Z"
-			then Coordinates.tileToNearestLattice(p.s)
-			else Coordinates.tileToNearestLattice(p.sliceId.index)
+		-- Update Smooth-Scrolling 2D Slice Minimap
+		local fracIx = grid3.x / Config.LATTICE_SPACING
+		local fracIz = grid3.z / Config.LATTICE_SPACING
+		local baseIx = math.floor(fracIx + 0.5)
+		local baseIz = math.floor(fracIz + 0.5)
+		local subX = fracIx - baseIx
+		local subZ = fracIz - baseIz
 
 		if p.sliceId.axis == "X" then
-			local midY = gridOriginY + MINIMAP_RADIUS * cellStep
-			activeSliceLine.Position = UDim2.fromOffset(gridOriginX - 8, midY)
-			activeSliceLine.Size = UDim2.fromOffset(cellStep * (MINIMAP_RADIUS * 2) + 22, 6)
-			activeSliceLine.BackgroundColor3 = Color3.fromRGB(242, 134, 64)
+			activeSliceLine.Position = UDim2.fromOffset(0, mapCenterY - 3)
+			activeSliceLine.Size = UDim2.fromOffset(144, 6)
+			activeSliceLine.BackgroundColor3 = if inOriginHub
+				then Color3.fromRGB(246, 204, 72)
+				else Color3.fromRGB(242, 134, 64)
 		else
-			local midX = gridOriginX + MINIMAP_RADIUS * cellStep
-			activeSliceLine.Position = UDim2.fromOffset(midX, gridOriginY - 8)
-			activeSliceLine.Size = UDim2.fromOffset(6, cellStep * (MINIMAP_RADIUS * 2) + 22)
-			activeSliceLine.BackgroundColor3 = Color3.fromRGB(72, 178, 246)
+			activeSliceLine.Position = UDim2.fromOffset(mapCenterX - 3, 0)
+			activeSliceLine.Size = UDim2.fromOffset(6, 140)
+			activeSliceLine.BackgroundColor3 = if inOriginHub
+				then Color3.fromRGB(246, 204, 72)
+				else Color3.fromRGB(72, 178, 246)
 		end
 
-		for dz = -MINIMAP_RADIUS, MINIMAP_RADIUS do
-			for dx = -MINIMAP_RADIUS, MINIMAP_RADIUS do
-				local ix = centerIx + dx
-				local iz = centerIz + dz
+		for dz = -MINIMAP_POOL_RADIUS, MINIMAP_POOL_RADIUS do
+			for dx = -MINIMAP_POOL_RADIUS, MINIMAP_POOL_RADIUS do
+				local ix = baseIx + dx
+				local iz = baseIz + dz
 				local widget = mapGrid[`{dx},{dz}`]
 				local spec = IntersectionRules.getAt(sim.worldSeed, ix, iz)
 				local iKey = Coordinates.intersectionKey(ix, iz)
 
-				if dx == 0 and dz == 0 then
-					widget.dot.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+				local px = mapCenterX + (dx - subX) * cellStep
+				local py = mapCenterY - (dz - subZ) * cellStep
+
+				widget.dot.Position = UDim2.fromOffset(px, py)
+				widget.hBar.Position = UDim2.fromOffset(px, py)
+				widget.vBar.Position = UDim2.fromOffset(px, py)
+
+				if ix == 0 and iz == 0 then
 					widget.dot.BackgroundTransparency = 0
-				elseif ix == 0 and iz == 0 then
-					widget.dot.BackgroundTransparency = 0
-					widget.dot.BackgroundColor3 = Color3.fromRGB(255, 214, 72)
-				elseif not spec.exists then
-					widget.dot.BackgroundTransparency = 0.82
-					widget.dot.BackgroundColor3 = Color3.fromRGB(58, 66, 84)
-				elseif ix == 0 or iz == 0 then
-					-- Origin Hub level-selection gates highlighted in warm gold
-					widget.dot.BackgroundTransparency = 0
-					widget.dot.BackgroundColor3 = Color3.fromRGB(242, 192, 78)
-				elseif spec.isLandmark then
-					widget.dot.BackgroundTransparency = 0
-					widget.dot.BackgroundColor3 = if p.reachedLandmarks[iKey]
-						then Color3.fromRGB(72, 248, 255)
-						else Color3.fromRGB(255, 214, 64)
-				elseif p.visitedIntersections[iKey] then
-					widget.dot.BackgroundTransparency = 0
-					widget.dot.BackgroundColor3 = Color3.fromRGB(162, 224, 148)
+					widget.dot.BackgroundColor3 = Color3.fromRGB(255, 224, 76)
+					widget.dot.Size = UDim2.fromOffset(13, 13)
 				else
-					widget.dot.BackgroundTransparency = 0.25
-					widget.dot.BackgroundColor3 = Color3.fromRGB(122, 138, 172)
+					widget.dot.Size = UDim2.fromOffset(10, 10)
+					if not spec.exists then
+						widget.dot.BackgroundTransparency = 0.84
+						widget.dot.BackgroundColor3 = Color3.fromRGB(58, 66, 84)
+					elseif ix == 0 or iz == 0 then
+						widget.dot.BackgroundTransparency = 0
+						widget.dot.BackgroundColor3 = Color3.fromRGB(242, 192, 78)
+					elseif spec.isLandmark then
+						widget.dot.BackgroundTransparency = 0
+						widget.dot.BackgroundColor3 = if p.reachedLandmarks[iKey]
+							then Color3.fromRGB(72, 248, 255)
+							else Color3.fromRGB(255, 214, 64)
+					elseif p.visitedIntersections[iKey] then
+						widget.dot.BackgroundTransparency = 0
+						widget.dot.BackgroundColor3 = Color3.fromRGB(162, 224, 148)
+					else
+						widget.dot.BackgroundTransparency = 0.25
+						widget.dot.BackgroundColor3 = Color3.fromRGB(122, 138, 172)
+					end
 				end
 
-				if dx < MINIMAP_RADIUS then
-					local isBarrierH = IntersectionRules.isBarrierSpan(sim.worldSeed, "X", iz, ix)
-					widget.hBar.BackgroundColor3 = if isBarrierH
-						then Color3.fromRGB(238, 64, 82)
-						elseif iz == 0 then Color3.fromRGB(218, 172, 62)
-						else Color3.fromRGB(76, 94, 126)
-				end
-				if dz < MINIMAP_RADIUS then
-					local isBarrierV = IntersectionRules.isBarrierSpan(sim.worldSeed, "Z", ix, iz)
-					widget.vBar.BackgroundColor3 = if isBarrierV
-						then Color3.fromRGB(238, 64, 82)
-						elseif ix == 0 then Color3.fromRGB(218, 172, 62)
-						else Color3.fromRGB(76, 94, 126)
-				end
+				local isBarrierH = IntersectionRules.isBarrierSpan(sim.worldSeed, "X", iz, ix)
+				widget.hBar.BackgroundColor3 = if isBarrierH
+					then Color3.fromRGB(238, 64, 82)
+					elseif iz == 0 then Color3.fromRGB(218, 172, 62)
+					else Color3.fromRGB(76, 94, 126)
+
+				local isBarrierV = IntersectionRules.isBarrierSpan(sim.worldSeed, "Z", ix, iz)
+				widget.vBar.BackgroundColor3 = if isBarrierV
+					then Color3.fromRGB(238, 64, 82)
+					elseif ix == 0 then Color3.fromRGB(218, 172, 62)
+					else Color3.fromRGB(76, 94, 126)
 			end
 		end
 
-		-- Update Flag Prompt (with Level Selection & Hub Sanctuary labels!)
+		-- Rotating Golden Arrow back to Origin (0, 0)
+		local distToOrigin = math.sqrt(grid3.x * grid3.x + grid3.z * grid3.z)
+		if distToOrigin > 2.5 then
+			local angleRad = math.atan2(grid3.z, -grid3.x)
+			local rimRadius = 56
+			originArrow.Visible = true
+			originArrow.Position = UDim2.fromOffset(
+				mapCenterX + math.cos(angleRad) * rimRadius,
+				mapCenterY + math.sin(angleRad) * rimRadius
+			)
+			originArrow.Rotation = math.deg(angleRad)
+			originFooter.Text =
+				string.format("➤ ORIGIN (0,0): %d TILES", math.floor(distToOrigin + 0.5))
+		else
+			originArrow.Visible = false
+			originFooter.Text = "⌂ AT ORIGIN PLAZA (0, 0)"
+		end
+
+		-- Update Flag Prompt
 		if p.mode == "Play2D" and p.overlappingFlag ~= nil then
 			local destSlice, _ = Coordinates.switchAtIntersection(
 				p.sliceId,

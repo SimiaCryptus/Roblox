@@ -296,7 +296,7 @@ function PlatformerPhysics.stepPlayer(
 	local speedMult = 1.0
 	local accelMult = 1.0
 	local jumpMult = 1.0
-	if player.powerups.superSpeedTimer > 0 then
+	if player.powerups.hasSuperSpeed then
 		speedMult *= Config.SUPERSPEED_MULTIPLIER
 		accelMult *= 1.6
 		jumpMult *= 1.12
@@ -345,7 +345,7 @@ function PlatformerPhysics.stepPlayer(
 		player.coyoteTimer = 0
 		player.jumpBufferTimer = 0
 		jumped = true
-	elseif input.jumpPressed and not player.onGround and player.powerups.multiJumpTimer > 0 then
+	elseif input.jumpPressed and not player.onGround and player.powerups.hasMultiJump then
 		player.vy = Config.JUMP_VELOCITY * 0.92 * jumpMult
 		player.jumpBufferTimer = 0
 		jumped = true

@@ -125,7 +125,7 @@ RunService:BindToRenderStep(
 			accumulator = 0
 		end
 
-		renderer:sync(sim, clampedFrameDt, peers)
+		renderer:sync(sim, clampedFrameDt, peers, frameEvents)
 		cameraController:update(sim, clampedFrameDt)
 		local bannerInfo = transitionController:update(sim)
 		hudController:update(sim, bannerInfo, frameEvents, clampedFrameDt)
