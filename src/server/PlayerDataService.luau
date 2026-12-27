@@ -22,9 +22,17 @@ local AUTO_SAVE_INTERVAL_SEC = 120
 local profiles: { [number]: PlayerProfile } = {}
 local pvpKillHistory: { [string]: number } = {}
 local profileStore: DataStore? = nil
+local dataStoreDisabledForSession = false
 local onProfileChangedCallbacks: { (Player, PlayerProfile) -> () } = {}
 
 local function tryGetStore(): DataStore?
+	if dataStoreDisabledForSession then
+		return nil
+	end
+	if game.GameId == 0 then
+		dataStoreDisabledForSession = true
+		return nil
+	end
 	if profileStore then
 		return profileStore
 	end
@@ -35,6 +43,7 @@ local function tryGetStore(): DataStore?
 		profileStore = store
 		return store
 	end
+	dataStoreDisabledForSession = true
 	return nil
 end
 
@@ -203,7 +212,7 @@ function PlayerDataService.loadPlayer(player: Player): PlayerProfile
 			end)
 		end)
 	elseif store and RunService:IsStudio() then
-		pcall(function()
+		local ok, err = pcall(function()
 			local raw = store:GetAsync(key)
 			if type(raw) == "table" and raw.profile then
 				loadedData = raw.profile
@@ -211,6 +220,14 @@ function PlayerDataService.loadPlayer(player: Player): PlayerProfile
 				loadedData = raw
 			end
 		end)
+		if
+			not ok
+			and type(err) == "string"
+			and string.find(err, "StudioAccessToApisNotAllowed")
+		then
+			dataStoreDisabledForSession = true
+			profileStore = nil
+		end
 	end
 
 	local profile = reconcileProfile(loadedData)

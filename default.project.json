@@ -15,6 +15,12 @@
         "GlobalShadows": true
       }
     },
+    "TextChatService": {
+      "$className": "TextChatService",
+      "$properties": {
+        "ChatVersion": "TextChatService"
+      }
+    },
     "ReplicatedStorage": {
       "Shared": {
         "$path": "src/shared"
