@@ -1,0 +1,403 @@
+--!strict
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Coordinates = require(ReplicatedStorage.Shared.math.Coordinates)
+local IntersectionRules = require(ReplicatedStorage.Shared.world.IntersectionRules)
+local TransitionController = require(script.Parent.TransitionController)
+local Types = require(ReplicatedStorage.Shared.Types)
+local WorldSimulation = require(ReplicatedStorage.Shared.sim.WorldSimulation)
+
+type SimEvent = Types.SimEvent
+type TransitionBannerInfo = TransitionController.TransitionBannerInfo
+type WorldSim = WorldSimulation.WorldSim
+
+export type HudInstance = {
+	update: (
+		self: HudInstance,
+		sim: WorldSim,
+		banner: TransitionBannerInfo,
+		events: { SimEvent },
+		dt: number
+	) -> (),
+	destroy: (self: HudInstance) -> (),
+}
+
+local HudController = {}
+
+local MINIMAP_RADIUS = 2 -- 5x5 lattice grid around player
+
+local function addCorner(parent: GuiObject, radius: number)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius)
+	c.Parent = parent
+end
+
+local function addStroke(parent: GuiObject, color: Color3, thickness: number)
+	local s = Instance.new("UIStroke")
+	s.Color = color
+	s.Thickness = thickness
+	s.Transparency = 0.25
+	s.Parent = parent
+end
+
+function HudController.new(): HudInstance
+	local localPlayer = Players.LocalPlayer
+	local playerGui = localPlayer:WaitForChild("PlayerGui")
+
+	local existing = playerGui:FindFirstChild("OrthogonalHud")
+	if existing ~= nil then
+		existing:Destroy()
+	end
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "OrthogonalHud"
+	gui.IgnoreGuiInset = true
+	gui.ResetOnSpawn = false
+	gui.Parent = playerGui
+
+	-- 1. Top-Left Slice & Player Stats Card
+	local statusCard = Instance.new("Frame")
+	statusCard.Name = "StatusCard"
+	statusCard.Position = UDim2.fromOffset(20, 48)
+	statusCard.Size = UDim2.fromOffset(296, 114)
+	statusCard.BackgroundColor3 = Color3.fromRGB(16, 20, 30)
+	statusCard.BackgroundTransparency = 0.18
+	statusCard.BorderSizePixel = 0
+	statusCard.Parent = gui
+	addCorner(statusCard, 12)
+	addStroke(statusCard, Color3.fromRGB(82, 102, 142), 1.5)
+
+	local sliceBadge = Instance.new("TextLabel")
+	sliceBadge.Position = UDim2.fromOffset(14, 10)
+	sliceBadge.Size = UDim2.fromOffset(268, 28)
+	sliceBadge.BackgroundColor3 = Color3.fromRGB(196, 102, 54)
+	sliceBadge.BorderSizePixel = 0
+	sliceBadge.Font = Enum.Font.GothamBlack
+	sliceBadge.TextSize = 14
+	sliceBadge.TextColor3 = Color3.new(1, 1, 1)
+	sliceBadge.Text = "SLICE H(0)  ·  EAST / WEST"
+	sliceBadge.Parent = statusCard
+	addCorner(sliceBadge, 7)
+
+	local coordsLabel = Instance.new("TextLabel")
+	coordsLabel.Position = UDim2.fromOffset(14, 44)
+	coordsLabel.Size = UDim2.fromOffset(268, 20)
+	coordsLabel.BackgroundTransparency = 1
+	coordsLabel.Font = Enum.Font.Code
+	coordsLabel.TextSize = 14
+	coordsLabel.TextXAlignment = Enum.TextXAlignment.Left
+	coordsLabel.TextColor3 = Color3.fromRGB(192, 208, 234)
+	coordsLabel.Text = "GRID (X: +0, Z: +0)  ALT: 4"
+	coordsLabel.Parent = statusCard
+
+	local statsRow = Instance.new("TextLabel")
+	statsRow.Position = UDim2.fromOffset(14, 70)
+	statsRow.Size = UDim2.fromOffset(268, 30)
+	statsRow.BackgroundTransparency = 1
+	statsRow.Font = Enum.Font.GothamBold
+	statsRow.TextSize = 15
+	statsRow.TextXAlignment = Enum.TextXAlignment.Left
+	statsRow.TextColor3 = Color3.fromRGB(255, 238, 172)
+	statsRow.Text = "♥♥♥   ● 00   ★ 0   000000"
+	statsRow.Parent = statusCard
+
+	-- 2. Top-Right 5x5 Topological Lattice Minimap
+	local mapCard = Instance.new("Frame")
+	mapCard.Name = "LatticeMap"
+	mapCard.Position = UDim2.new(1, -176, 0, 48)
+	mapCard.Size = UDim2.fromOffset(156, 172)
+	mapCard.BackgroundColor3 = Color3.fromRGB(16, 20, 30)
+	mapCard.BackgroundTransparency = 0.18
+	mapCard.BorderSizePixel = 0
+	mapCard.Parent = gui
+	addCorner(mapCard, 12)
+	addStroke(mapCard, Color3.fromRGB(82, 102, 142), 1.5)
+
+	local mapTitle = Instance.new("TextLabel")
+	mapTitle.Position = UDim2.fromOffset(0, 6)
+	mapTitle.Size = UDim2.new(1, 0, 0, 18)
+	mapTitle.BackgroundTransparency = 1
+	mapTitle.Font = Enum.Font.GothamBold
+	mapTitle.TextSize = 11
+	mapTitle.TextColor3 = Color3.fromRGB(166, 186, 218)
+	mapTitle.Text = "2D SLICE TOPOLOGY (+N ↑)"
+	mapTitle.Parent = mapCard
+
+	local activeSliceLine = Instance.new("Frame")
+	activeSliceLine.Name = "ActiveSliceHighlight"
+	activeSliceLine.BackgroundColor3 = Color3.fromRGB(246, 152, 68)
+	activeSliceLine.BackgroundTransparency = 0.45
+	activeSliceLine.BorderSizePixel = 0
+	activeSliceLine.Parent = mapCard
+	addCorner(activeSliceLine, 3)
+
+	type MapNodeWidget = {
+		dot: Frame,
+		hBar: Frame,
+		vBar: Frame,
+	}
+	local mapGrid: { [string]: MapNodeWidget } = {}
+	local gridOriginX = 24
+	local gridOriginY = 36
+	local cellStep = 27
+
+	for dz = -MINIMAP_RADIUS, MINIMAP_RADIUS do
+		for dx = -MINIMAP_RADIUS, MINIMAP_RADIUS do
+			-- Screen Y increases downward, so +Z (North) is placed toward top (-dz)
+			local px = gridOriginX + (dx + MINIMAP_RADIUS) * cellStep
+			local py = gridOriginY + (MINIMAP_RADIUS - dz) * cellStep
+
+			local hBar = Instance.new("Frame")
+			hBar.Position = UDim2.fromOffset(px + 5, py + 2)
+			hBar.Size = UDim2.fromOffset(cellStep - 4, 3)
+			hBar.BackgroundColor3 = Color3.fromRGB(72, 88, 118)
+			hBar.BorderSizePixel = 0
+			hBar.Visible = (dx < MINIMAP_RADIUS)
+			hBar.Parent = mapCard
+
+			local vBar = Instance.new("Frame")
+			vBar.Position = UDim2.fromOffset(px + 2, py - cellStep + 7)
+			vBar.Size = UDim2.fromOffset(3, cellStep - 4)
+			vBar.BackgroundColor3 = Color3.fromRGB(72, 88, 118)
+			vBar.BorderSizePixel = 0
+			vBar.Visible = (dz < MINIMAP_RADIUS)
+			vBar.Parent = mapCard
+
+			local dot = Instance.new("Frame")
+			dot.Position = UDim2.fromOffset(px - 3, py - 3)
+			dot.Size = UDim2.fromOffset(12, 12)
+			dot.BackgroundColor3 = Color3.fromRGB(110, 124, 152)
+			dot.BorderSizePixel = 0
+			dot.Parent = mapCard
+			addCorner(dot, 6)
+
+			mapGrid[`{dx},{dz}`] = {
+				dot = dot,
+				hBar = hBar,
+				vBar = vBar,
+			}
+		end
+	end
+
+	-- 3. Bottom-Center Flag Interaction Prompt
+	local promptFrame = Instance.new("Frame")
+	promptFrame.Position = UDim2.new(0.5, -210, 1, -88)
+	promptFrame.Size = UDim2.fromOffset(420, 48)
+	promptFrame.BackgroundColor3 = Color3.fromRGB(16, 22, 36)
+	promptFrame.BackgroundTransparency = 0.14
+	promptFrame.BorderSizePixel = 0
+	promptFrame.Visible = false
+	promptFrame.Parent = gui
+	addCorner(promptFrame, 24)
+	addStroke(promptFrame, Color3.fromRGB(110, 214, 255), 2)
+
+	local promptLabel = Instance.new("TextLabel")
+	promptLabel.Size = UDim2.fromScale(1, 1)
+	promptLabel.BackgroundTransparency = 1
+	promptLabel.Font = Enum.Font.GothamBold
+	promptLabel.TextSize = 15
+	promptLabel.TextColor3 = Color3.fromRGB(235, 248, 255)
+	promptLabel.Text = "[W / ↑] Switch Orthogonal Slice"
+	promptLabel.Parent = promptFrame
+
+	-- 4. Top-Center Cinematic / Event Banner Toast
+	local bannerFrame = Instance.new("Frame")
+	bannerFrame.Position = UDim2.new(0.5, -220, 0, 52)
+	bannerFrame.Size = UDim2.fromOffset(440, 58)
+	bannerFrame.BackgroundColor3 = Color3.fromRGB(18, 24, 38)
+	bannerFrame.BackgroundTransparency = 0.15
+	bannerFrame.BorderSizePixel = 0
+	bannerFrame.Visible = false
+	bannerFrame.Parent = gui
+	addCorner(bannerFrame, 12)
+	addStroke(bannerFrame, Color3.fromRGB(255, 206, 84), 1.8)
+
+	local bannerTitle = Instance.new("TextLabel")
+	bannerTitle.Position = UDim2.fromOffset(12, 6)
+	bannerTitle.Size = UDim2.new(1, -24, 0, 26)
+	bannerTitle.BackgroundTransparency = 1
+	bannerTitle.Font = Enum.Font.GothamBlack
+	bannerTitle.TextSize = 18
+	bannerTitle.TextColor3 = Color3.fromRGB(255, 228, 122)
+	bannerTitle.Text = ""
+	bannerTitle.Parent = bannerFrame
+
+	local bannerSub = Instance.new("TextLabel")
+	bannerSub.Position = UDim2.fromOffset(12, 32)
+	bannerSub.Size = UDim2.new(1, -24, 0, 18)
+	bannerSub.BackgroundTransparency = 1
+	bannerSub.Font = Enum.Font.GothamBold
+	bannerSub.TextSize = 12
+	bannerSub.TextColor3 = Color3.fromRGB(188, 214, 245)
+	bannerSub.Text = ""
+	bannerSub.Parent = bannerFrame
+
+	local toastTimer = 0
+	local toastTitleText = ""
+	local toastSubText = ""
+	local toastColor = Color3.fromRGB(255, 228, 122)
+
+	local hud = {} :: any
+
+	function hud.update(
+		_self: HudInstance,
+		sim: WorldSim,
+		banner: TransitionBannerInfo,
+		events: { SimEvent },
+		dt: number
+	)
+		local p = sim.player
+
+		-- Process high-priority event toasts (Landmark discoveries & Hunter ambushes!)
+		for _, ev in events do
+			if ev.kind == "LandmarkReached" then
+				toastTimer = 3.2
+				toastTitleText = `★ {ev.detail or "LANDMARK"} REACHED!`
+				toastSubText = "TOPOLOGICAL BEACON SYNCHRONIZED (+500 SCORE)"
+				toastColor = Color3.fromRGB(98, 246, 255)
+			elseif
+				ev.kind == "EnemyEmerging" and Coordinates.slicesEqual(ev.sliceId, p.sliceId)
+			then
+				if ev.detail == "Hunter" or ev.detail == "Wanderer" then
+					toastTimer = 1.6
+					toastTitleText =
+						`⚠ {string.upper(ev.detail or "ENTITY")} CROSSING INTO SLICE!`
+					toastSubText = "INTERSECTION FLAG TELEGRAPH ACTIVE"
+					toastColor = Color3.fromRGB(255, 92, 108)
+				end
+			end
+		end
+		if toastTimer > 0 then
+			toastTimer = math.max(0, toastTimer - dt)
+		end
+
+		-- Update Top-Left Status Card
+		local sliceName = Coordinates.sliceDisplayName(p.sliceId)
+		if p.sliceId.axis == "X" then
+			sliceBadge.Text = `SLICE {sliceName}  ·  EAST / WEST`
+			sliceBadge.BackgroundColor3 = Color3.fromRGB(192, 98, 52)
+		else
+			sliceBadge.Text = `SLICE {sliceName}  ·  NORTH / SOUTH`
+			sliceBadge.BackgroundColor3 = Color3.fromRGB(52, 122, 184)
+		end
+
+		local grid3 = Coordinates.toGrid3D(p.sliceId, p.s, p.y)
+		coordsLabel.Text = string.format(
+			"GRID (X: %+d, Z: %+d)   ALT: %.1f",
+			math.floor(grid3.x + 0.5),
+			math.floor(grid3.z + 0.5),
+			grid3.y
+		)
+
+		local hearts = string.rep("♥", math.max(0, p.health))
+			.. string.rep("♡", math.max(0, p.maxHealth - p.health))
+		local landmarkCount = 0
+		for _ in p.reachedLandmarks do
+			landmarkCount += 1
+		end
+		statsRow.Text =
+			string.format("%s   ● %02d   ★ %d   %06d", hearts, p.coins, landmarkCount, p.score)
+
+		-- Update Top-Right 5x5 Topological Lattice Minimap
+		local centerIx = if p.sliceId.axis == "X"
+			then Coordinates.tileToNearestLattice(p.s)
+			else Coordinates.tileToNearestLattice(p.sliceId.index)
+		local centerIz = if p.sliceId.axis == "Z"
+			then Coordinates.tileToNearestLattice(p.s)
+			else Coordinates.tileToNearestLattice(p.sliceId.index)
+
+		if p.sliceId.axis == "X" then
+			local midY = gridOriginY + MINIMAP_RADIUS * cellStep
+			activeSliceLine.Position = UDim2.fromOffset(gridOriginX - 8, midY)
+			activeSliceLine.Size = UDim2.fromOffset(cellStep * (MINIMAP_RADIUS * 2) + 22, 6)
+			activeSliceLine.BackgroundColor3 = Color3.fromRGB(242, 134, 64)
+		else
+			local midX = gridOriginX + MINIMAP_RADIUS * cellStep
+			activeSliceLine.Position = UDim2.fromOffset(midX, gridOriginY - 8)
+			activeSliceLine.Size = UDim2.fromOffset(6, cellStep * (MINIMAP_RADIUS * 2) + 22)
+			activeSliceLine.BackgroundColor3 = Color3.fromRGB(72, 178, 246)
+		end
+
+		for dz = -MINIMAP_RADIUS, MINIMAP_RADIUS do
+			for dx = -MINIMAP_RADIUS, MINIMAP_RADIUS do
+				local ix = centerIx + dx
+				local iz = centerIz + dz
+				local widget = mapGrid[`{dx},{dz}`]
+				local spec = IntersectionRules.getAt(sim.worldSeed, ix, iz)
+				local iKey = Coordinates.intersectionKey(ix, iz)
+
+				if dx == 0 and dz == 0 then
+					widget.dot.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+					widget.dot.BackgroundTransparency = 0
+				elseif not spec.exists then
+					widget.dot.BackgroundTransparency = 0.82
+					widget.dot.BackgroundColor3 = Color3.fromRGB(58, 66, 84)
+				elseif spec.isLandmark then
+					widget.dot.BackgroundTransparency = 0
+					widget.dot.BackgroundColor3 = if p.reachedLandmarks[iKey]
+						then Color3.fromRGB(72, 248, 255)
+						else Color3.fromRGB(255, 214, 64)
+				elseif p.visitedIntersections[iKey] then
+					widget.dot.BackgroundTransparency = 0
+					widget.dot.BackgroundColor3 = Color3.fromRGB(162, 224, 148)
+				else
+					widget.dot.BackgroundTransparency = 0.25
+					widget.dot.BackgroundColor3 = Color3.fromRGB(122, 138, 172)
+				end
+
+				if dx < MINIMAP_RADIUS then
+					local isBarrierH = IntersectionRules.isBarrierSpan(sim.worldSeed, "X", iz, ix)
+					widget.hBar.BackgroundColor3 = if isBarrierH
+						then Color3.fromRGB(238, 64, 82)
+						else Color3.fromRGB(76, 94, 126)
+				end
+				if dz < MINIMAP_RADIUS then
+					local isBarrierV = IntersectionRules.isBarrierSpan(sim.worldSeed, "Z", ix, iz)
+					widget.vBar.BackgroundColor3 = if isBarrierV
+						then Color3.fromRGB(238, 64, 82)
+						else Color3.fromRGB(76, 94, 126)
+				end
+			end
+		end
+
+		-- Update Flag Prompt
+		if p.mode == "Play2D" and p.overlappingFlag ~= nil then
+			local destSlice, _ = Coordinates.switchAtIntersection(
+				p.sliceId,
+				p.overlappingFlag.gx,
+				p.overlappingFlag.gz
+			)
+			local destName = Coordinates.sliceDisplayName(destSlice)
+			promptLabel.Text =
+				`[W / ↑] Rotate into {destName}    ·    [Q / E] Orbit Left / Right`
+			promptFrame.Visible = true
+		else
+			promptFrame.Visible = false
+		end
+
+		-- Update Banner (Transition takes precedence, then Event Toast)
+		if banner.active then
+			bannerFrame.Visible = true
+			bannerTitle.Text = banner.title
+			bannerTitle.TextColor3 = Color3.fromRGB(255, 228, 122)
+			bannerSub.Text = banner.subtitle
+		elseif toastTimer > 0 then
+			bannerFrame.Visible = true
+			bannerTitle.Text = toastTitleText
+			bannerTitle.TextColor3 = toastColor
+			bannerSub.Text = toastSubText
+		else
+			bannerFrame.Visible = false
+		end
+	end
+
+	function hud.destroy(_self: HudInstance)
+		gui:Destroy()
+	end
+
+	return hud :: HudInstance
+end
+
+return HudController
