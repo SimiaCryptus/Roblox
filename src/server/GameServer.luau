@@ -127,10 +127,57 @@ function GameServer.start()
 		progressRemote = created
 	end
 
+	local presenceRemote = ReplicatedStorage:FindFirstChild("PresenceSync") :: RemoteEvent?
+	if presenceRemote == nil then
+		local created = Instance.new("RemoteEvent")
+		created.Name = "PresenceSync"
+		created.Parent = ReplicatedStorage
+		presenceRemote = created
+	end
+
 	for _, player in Players:GetPlayers() do
 		bootstrapPlayer(player)
 	end
 	Players.PlayerAdded:Connect(bootstrapPlayer)
+
+	local peerPresence = presenceRemote :: RemoteEvent
+	peerPresence.OnServerEvent:Connect(
+		function(
+			sender: Player,
+			axis: unknown,
+			sliceIndex: unknown,
+			s: unknown,
+			y: unknown,
+			facingDir: unknown
+		)
+			if
+				(axis ~= "X" and axis ~= "Z")
+				or typeof(sliceIndex) ~= "number"
+				or typeof(s) ~= "number"
+				or typeof(y) ~= "number"
+				or typeof(facingDir) ~= "number"
+			then
+				return
+			end
+			for _, recipient in Players:GetPlayers() do
+				if recipient ~= sender then
+					peerPresence:FireClient(
+						recipient,
+						sender.UserId,
+						sender.DisplayName,
+						axis,
+						sliceIndex,
+						s,
+						y,
+						if facingDir >= 0 then 1 else -1
+					)
+				end
+			end
+		end
+	)
+	Players.PlayerRemoving:Connect(function(leaving: Player)
+		peerPresence:FireAllClients(leaving.UserId, nil)
+	end)
 
 	local syncRemote = progressRemote :: RemoteEvent
 	syncRemote.OnServerEvent:Connect(

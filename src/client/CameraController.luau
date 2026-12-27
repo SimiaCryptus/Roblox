@@ -18,6 +18,7 @@ local CameraController = {}
 function CameraController.new(): CameraInstance
 	local initialized = false
 	local smoothedPivot = Vector3.zero
+	local groundAnchorStudsY = 0
 
 	local controller = {} :: any
 
@@ -33,15 +34,42 @@ function CameraController.new(): CameraInstance
 		local rig = sim:getCameraRigSnapshot()
 		local p = sim.player
 
-		-- Subtle horizontal lookahead along active slice during normal 2D play
-		local lookAheadStuds = 0
-		if p.mode == "Play2D" then
-			lookAheadStuds = p.facingDir * Config.TILE_SIZE * 1.4
+		if not initialized then
+			groundAnchorStudsY = rig.pivotStuds.y
 		end
+
+		local desiredPivotY = rig.pivotStuds.y
+		local lookAheadStuds = 0
+
+		if p.mode == "Play2D" then
+			lookAheadStuds = p.facingDir * Config.TILE_SIZE * 1.8
+
+			if p.onGround then
+				-- Smoothly update ground reference plane when Mario lands on a platform
+				local groundAlpha = 1 - math.exp(-9.5 * dt)
+				groundAnchorStudsY += (rig.pivotStuds.y - groundAnchorStudsY) * groundAlpha
+			elseif rig.pivotStuds.y < groundAnchorStudsY then
+				-- Track downward immediately whenever Mario drops below his last platform so pits/landing stay visible
+				groundAnchorStudsY = rig.pivotStuds.y
+			elseif rig.pivotStuds.y - groundAnchorStudsY > Config.TILE_SIZE * 3.8 then
+				-- Follow high climbs smoothly while keeping ground context
+				groundAnchorStudsY = rig.pivotStuds.y - Config.TILE_SIZE * 3.8
+			end
+
+			-- Damp vertical jump bob (only 28% of jump height above groundAnchor) + add downward lookahead when falling
+			local jumpDelta = math.max(0, rig.pivotStuds.y - groundAnchorStudsY)
+			local fallLookDown = if not p.onGround and p.vy < -1.5
+				then math.clamp(p.vy * 0.28, -8.5, 0)
+				else 0
+			desiredPivotY = groundAnchorStudsY + jumpDelta * 0.28 + fallLookDown
+		else
+			groundAnchorStudsY = rig.pivotStuds.y
+		end
+
 		local axisUnit = Coordinates.sliceAxisUnit(rig.activeSliceId.axis)
 		local targetPivot = Vector3.new(
 			rig.pivotStuds.x + axisUnit.x * lookAheadStuds,
-			rig.pivotStuds.y,
+			desiredPivotY,
 			rig.pivotStuds.z + axisUnit.z * lookAheadStuds
 		)
 
@@ -49,9 +77,18 @@ function CameraController.new(): CameraInstance
 			smoothedPivot = targetPivot
 			initialized = true
 		else
-			local followSpeed = if p.mode == "Transitioning" then 18.0 else 10.5
-			local alpha = 1 - math.exp(-followSpeed * dt)
-			smoothedPivot = smoothedPivot:Lerp(targetPivot, alpha)
+			local followSpeedH = if p.mode == "Transitioning" then 18.0 else 10.5
+			local followSpeedY = if p.mode == "Transitioning"
+				then 18.0
+				elseif targetPivot.Y < smoothedPivot.Y then 15.0
+				else 8.5
+			local alphaH = 1 - math.exp(-followSpeedH * dt)
+			local alphaY = 1 - math.exp(-followSpeedY * dt)
+			smoothedPivot = Vector3.new(
+				smoothedPivot.X + (targetPivot.X - smoothedPivot.X) * alphaH,
+				smoothedPivot.Y + (targetPivot.Y - smoothedPivot.Y) * alphaY,
+				smoothedPivot.Z + (targetPivot.Z - smoothedPivot.Z) * alphaH
+			)
 		end
 
 		local normal = Coordinates.cameraNormalFromYaw(rig.yawRadians)

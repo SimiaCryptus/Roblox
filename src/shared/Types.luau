@@ -55,6 +55,8 @@ export type IntersectionSpec = {
 	groundY: number,
 	isLandmark: boolean,
 	landmarkName: string?,
+	isHubGate: boolean,
+	hubGateLabel: string?,
 }
 
 export type SpanArchetype =
@@ -182,6 +184,8 @@ export type EntityState = {
 	guardianLoop: { LatticeCoord }?,
 	guardianStep: number,
 	aiTimer: number,
+	cachedNextIx: number?,
+	cachedNextIz: number?,
 }
 
 export type SimEventKind =

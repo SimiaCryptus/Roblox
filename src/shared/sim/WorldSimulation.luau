@@ -43,7 +43,8 @@ export type WorldSim = {
 	spans: { [string]: SpanData },
 	tileOverrides: { [string]: TileKind },
 	collectedCoins: { [string]: boolean },
-	spawnedEnemyKeys: { [string]: boolean },
+	activeSpawnKeys: { [string]: boolean },
+	defeatedSpawnKeys: { [string]: boolean },
 	entities: { EntityState },
 	telegraphs: { EmergenceTelegraph },
 	nextEntityId: number,
@@ -162,12 +163,65 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 		spans = {},
 		tileOverrides = {},
 		collectedCoins = {},
-		spawnedEnemyKeys = {},
+		activeSpawnKeys = {},
+		defeatedSpawnKeys = {},
 		entities = {},
 		telegraphs = {},
 		nextEntityId = 0,
 		nextTelegraphId = 0,
 	} :: any
+
+	local function countSliceAndHunters(
+		entities: { EntityState },
+		sliceId: SliceId
+	): (number, number, number)
+		local totalAlive = 0
+		local onSlice = 0
+		local hunters = 0
+		for _, e in entities do
+			if e.alive then
+				totalAlive += 1
+				if Coordinates.slicesEqual(e.sliceId, sliceId) then
+					onSlice += 1
+				end
+				if e.archetype == "Hunter" then
+					hunters += 1
+				end
+			end
+		end
+		return totalAlive, onSlice, hunters
+	end
+
+	local function populateSpanEnemies(self: WorldSim, span: SpanData)
+		if Coordinates.isOriginHubSlice(span.sliceId) then
+			return
+		end
+		for _, spawnSpec in span.enemySpawns do
+			local key = spawnSpec.spawnId
+			if not self.activeSpawnKeys[key] and not self.defeatedSpawnKeys[key] then
+				local totalAlive, onSlice, hunters =
+					countSliceAndHunters(self.entities, span.sliceId)
+				if totalAlive >= Config.MAX_ACTIVE_ENTITIES then
+					return
+				end
+				if onSlice >= Config.MAX_ENTITIES_PER_SLICE then
+					return
+				end
+				if spawnSpec.archetype == "Hunter" and hunters >= Config.MAX_ACTIVE_HUNTERS then
+					continue
+				end
+				self.activeSpawnKeys[key] = true
+				self:spawnEntity(
+					spawnSpec.archetype,
+					span.sliceId,
+					spawnSpec.s,
+					spawnSpec.y,
+					spawnSpec.dir,
+					key
+				)
+			end
+		end
+	end
 
 	function sim.getSpan(self: WorldSim, sliceId: SliceId, spanIndex: number): SpanData
 		local key = SliceGenerator.spanKey(sliceId, spanIndex)
@@ -177,21 +231,6 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 		end
 		local generated = SliceGenerator.generateSpan(self.worldSeed, sliceId, spanIndex)
 		self.spans[key] = generated
-
-		for _, spawnSpec in generated.enemySpawns do
-			if not self.spawnedEnemyKeys[spawnSpec.spawnId] then
-				self.spawnedEnemyKeys[spawnSpec.spawnId] = true
-				self:spawnEntity(
-					spawnSpec.archetype,
-					sliceId,
-					spawnSpec.s,
-					spawnSpec.y,
-					spawnSpec.dir,
-					spawnSpec.spawnId
-				)
-			end
-		end
-
 		return generated
 	end
 
@@ -265,6 +304,8 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 			guardianLoop = guardianLoop,
 			guardianStep = 1,
 			aiTimer = 0,
+			cachedNextIx = nil,
+			cachedNextIz = nil,
 		}
 		table.insert(self.entities, ent)
 		return ent
@@ -280,16 +321,46 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 			else Coordinates.tileToNearestLattice(p.sliceId.index)
 
 		local r = Config.ACTIVE_LATTICE_RADIUS
+		local spawnR = Config.SPAWN_LATTICE_RADIUS
+
+		-- Hydrate active slice enemy spawns first so current slice gets budget priority
+		for d = -spawnR - 1, spawnR do
+			local activeSpanIdx = (if p.sliceId.axis == "X" then centerIx else centerIz) + d
+			local activeSpan = self:getSpan(p.sliceId, activeSpanIdx)
+			populateSpanEnemies(self, activeSpan)
+		end
+
 		for dz = -r, r do
 			local hSlice = Coordinates.horizontalSlice(Coordinates.latticeToTile(centerIz + dz))
 			for dx = -r - 1, r do
-				self:getSpan(hSlice, centerIx + dx)
+				local span = self:getSpan(hSlice, centerIx + dx)
+				if math.abs(dz) <= spawnR and math.abs(dx) <= spawnR then
+					populateSpanEnemies(self, span)
+				end
 			end
 		end
 		for dx = -r, r do
 			local vSlice = Coordinates.verticalSlice(Coordinates.latticeToTile(centerIx + dx))
 			for dz = -r - 1, r do
-				self:getSpan(vSlice, centerIz + dz)
+				local span = self:getSpan(vSlice, centerIz + dz)
+				if math.abs(dx) <= spawnR and math.abs(dz) <= spawnR then
+					populateSpanEnemies(self, span)
+				end
+			end
+		end
+
+		-- Prune distant cached terrain spans so memory remains strictly O(1) bounded
+		local maxSpanKeep = r + 2
+		for key, span in self.spans do
+			local spanFixedLattice = Coordinates.tileToNearestLattice(span.sliceId.index)
+			local distA = if span.sliceId.axis == "X"
+				then math.abs(spanFixedLattice - centerIz)
+				else math.abs(spanFixedLattice - centerIx)
+			local distB = if span.sliceId.axis == "X"
+				then math.abs(span.spanIndex - centerIx)
+				else math.abs(span.spanIndex - centerIz)
+			if distA > maxSpanKeep or distB > maxSpanKeep + 1 then
+				self.spans[key] = nil
 			end
 		end
 	end
@@ -775,6 +846,33 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 							end
 						end
 					end
+				end
+			end
+		end
+
+		-- 4. Compact dead entities & despawn far-away entities to prevent buildup and lag
+		local pGrid = Coordinates.toGrid3D(p.sliceId, p.s, p.y)
+		local eIdx = 1
+		while eIdx <= #self.entities do
+			local ent = self.entities[eIdx]
+			if not ent.alive then
+				if ent.spawnKey ~= nil then
+					self.activeSpawnKeys[ent.spawnKey] = nil
+					self.defeatedSpawnKeys[ent.spawnKey] = true
+				end
+				table.remove(self.entities, eIdx)
+			else
+				local eGrid = Coordinates.toGrid3D(ent.sliceId, ent.s, ent.y)
+				local chebyshevTiles =
+					math.max(math.abs(eGrid.x - pGrid.x), math.abs(eGrid.z - pGrid.z))
+				if chebyshevTiles > Config.DESPAWN_DISTANCE_TILES then
+					ent.alive = false
+					if ent.spawnKey ~= nil then
+						self.activeSpawnKeys[ent.spawnKey] = nil
+					end
+					table.remove(self.entities, eIdx)
+				else
+					eIdx += 1
 				end
 			end
 		end

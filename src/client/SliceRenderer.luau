@@ -84,6 +84,13 @@ local COLORS_Z = {
 	OneWay = Color3.fromRGB(128, 196, 224),
 }
 
+local COLORS_HUB = {
+	Ground = Color3.fromRGB(224, 214, 194),
+	Turf = Color3.fromRGB(238, 188, 68),
+	Brick = Color3.fromRGB(198, 176, 138),
+	OneWay = Color3.fromRGB(236, 198, 112),
+}
+
 local COLOR_QUESTION = Color3.fromRGB(246, 196, 44)
 local COLOR_USED_BLOCK = Color3.fromRGB(122, 112, 98)
 local COLOR_MONOLITH = Color3.fromRGB(34, 32, 46)
@@ -161,8 +168,23 @@ local function enemyPrimaryColor(archetype: EnemyArchetype): Color3
 	return Color3.fromRGB(180, 90, 60)
 end
 
+export type PeerSnapshot = {
+	userId: number,
+	displayName: string,
+	axis: "X" | "Z",
+	sliceIndex: number,
+	s: number,
+	y: number,
+	facingDir: number,
+}
+
 export type RendererInstance = {
-	sync: (self: RendererInstance, sim: WorldSim, dt: number) -> (),
+	sync: (
+		self: RendererInstance,
+		sim: WorldSim,
+		dt: number,
+		peers: { [number]: PeerSnapshot }?
+	) -> (),
 	destroy: (self: RendererInstance) -> (),
 }
 
@@ -187,9 +209,23 @@ function SliceRenderer.new(): RendererInstance
 	entitiesFolder.Name = "Entities"
 	entitiesFolder.Parent = worldFolder
 
+	local peersFolder = Instance.new("Folder")
+	peersFolder.Name = "Peers"
+	peersFolder.Parent = worldFolder
+
+	type PeerVisual = {
+		model: Model,
+		torso: Part,
+		head: Part,
+		cap: Part,
+		parts: { PartAlphaEntry },
+		billboard: BillboardGui,
+	}
+
 	local spanVisuals: { [string]: SpanVisual } = {}
 	local flagVisuals: { [string]: FlagVisual } = {}
 	local entityVisuals: { [number]: EntityVisual } = {}
+	local peerVisuals: { [number]: PeerVisual } = {}
 
 	-- Build Player Visual Rig
 	local playerModel = Instance.new("Model")
@@ -331,6 +367,47 @@ function SliceRenderer.new(): RendererInstance
 		finial.Shape = Enum.PartType.Ball
 		table.insert(entries, { part = finial, baseTransparency = 0.05 })
 
+		-- Origin Plaza Sky-Beacon at (0, 0) OR 3D Golden Hub Pointer Weathervanes on adventure flags
+		if spec.ix == 0 and spec.iz == 0 then
+			local skyBeacon = makePart(
+				"OriginSkyBeacon",
+				Vector3.new(80, 2.8, 2.8),
+				CFrame.new(baseStudX, floorStudY + 42, baseStudZ)
+					* CFrame.Angles(0, 0, math.pi * 0.5),
+				Color3.fromRGB(255, 218, 92),
+				Enum.Material.Neon,
+				folder
+			)
+			skyBeacon.Shape = Enum.PartType.Cylinder
+			table.insert(entries, { part = skyBeacon, baseTransparency = 0.72 })
+		elseif not spec.isHubGate then
+			-- Point back toward Origin Hub planes V(0) (X=0) and H(0) (Z=0)
+			if spec.ix ~= 0 then
+				local dirToV0 = if spec.ix > 0 then -1 else 1
+				local vaneX = makePart(
+					"HubPointerX",
+					Vector3.new(2.8, 0.55, 0.55),
+					CFrame.new(baseStudX + dirToV0 * 1.6, floorStudY + 5.2, baseStudZ),
+					Color3.fromRGB(255, 214, 68),
+					Enum.Material.Neon,
+					folder
+				)
+				table.insert(entries, { part = vaneX, baseTransparency = 0.1 })
+			end
+			if spec.iz ~= 0 then
+				local dirToH0 = if spec.iz > 0 then -1 else 1
+				local vaneZ = makePart(
+					"HubPointerZ",
+					Vector3.new(0.55, 0.55, 2.8),
+					CFrame.new(baseStudX, floorStudY + 5.9, baseStudZ + dirToH0 * 1.6),
+					Color3.fromRGB(255, 214, 68),
+					Enum.Material.Neon,
+					folder
+				)
+				table.insert(entries, { part = vaneZ, baseTransparency = 0.1 })
+			end
+		end
+
 		-- Emergence telegraph warning ring around flag base (hidden until an enemy emerges)
 		local telegraphRing = makePart(
 			"TelegraphRing",
@@ -344,25 +421,37 @@ function SliceRenderer.new(): RendererInstance
 		telegraphRing.Transparency = 1
 
 		local billboard: BillboardGui? = nil
+		local signTitle: string? = nil
+		local signColor = Color3.fromRGB(115, 245, 255)
 		if spec.isLandmark and spec.landmarkName ~= nil then
+			signTitle = `★ {spec.landmarkName}`
+			signColor = Color3.fromRGB(115, 245, 255)
+		elseif spec.isHubGate and spec.hubGateLabel ~= nil then
+			signTitle = if spec.ix == 0 and spec.iz == 0
+				then `⌂ {spec.hubGateLabel}`
+				else `🚪 {spec.hubGateLabel}`
+			signColor = Color3.fromRGB(255, 224, 118)
+		end
+
+		if signTitle ~= nil then
 			local bb = Instance.new("BillboardGui")
-			bb.Name = "LandmarkLabel"
-			bb.Size = UDim2.fromOffset(220, 44)
+			bb.Name = "GateOrLandmarkLabel"
+			bb.Size = UDim2.fromOffset(250, 42)
 			bb.StudsOffset = Vector3.new(0, 4.0, 0)
 			bb.AlwaysOnTop = false
-			bb.MaxDistance = 260
+			bb.MaxDistance = 280
 			bb.Adornee = finial
 			bb.Parent = folder
 
 			local lbl = Instance.new("TextLabel")
 			lbl.Size = UDim2.fromScale(1, 1)
-			lbl.BackgroundTransparency = 0.25
-			lbl.BackgroundColor3 = Color3.fromRGB(16, 24, 38)
+			lbl.BackgroundTransparency = 0.22
+			lbl.BackgroundColor3 = Color3.fromRGB(18, 24, 38)
 			lbl.BorderSizePixel = 0
 			lbl.Font = Enum.Font.GothamBold
-			lbl.TextSize = 14
-			lbl.TextColor3 = Color3.fromRGB(115, 245, 255)
-			lbl.Text = `★ {spec.landmarkName}`
+			lbl.TextSize = 13
+			lbl.TextColor3 = signColor
+			lbl.Text = signTitle
 			lbl.Parent = bb
 
 			local corner = Instance.new("UICorner")
@@ -397,7 +486,10 @@ function SliceRenderer.new(): RendererInstance
 		local questionBlocks: { QuestionBlockEntry } = {}
 		local coinEntries: { CoinEntry } = {}
 
-		local palette = if span.sliceId.axis == "X" then COLORS_X else COLORS_Z
+		local palette = if Coordinates.isOriginHubSlice(span.sliceId)
+			then COLORS_HUB
+			elseif span.sliceId.axis == "X" then COLORS_X
+			else COLORS_Z
 
 		-- Greedy horizontal run meshing per rowY
 		for rowY = span.minY, span.maxY do
@@ -670,7 +762,85 @@ function SliceRenderer.new(): RendererInstance
 
 	local renderer = {} :: any
 
-	function renderer.sync(_self: RendererInstance, sim: WorldSim, dt: number)
+	local function ensurePeerVisual(peer: PeerSnapshot): PeerVisual
+		local existing = peerVisuals[peer.userId]
+		if existing ~= nil then
+			return existing
+		end
+
+		local m = Instance.new("Model")
+		m.Name = `Peer_{peer.userId}`
+		m.Parent = peersFolder
+
+		local pTorso = makePart(
+			"Torso",
+			Vector3.new(2.2, 2.8, 2.2),
+			CFrame.new(0, 10, 0),
+			Color3.fromRGB(64, 156, 236),
+			Enum.Material.SmoothPlastic,
+			m
+		)
+		local pHead = makePart(
+			"Head",
+			Vector3.new(2.0, 1.8, 2.0),
+			CFrame.new(0, 12.3, 0),
+			Color3.fromRGB(252, 214, 172),
+			Enum.Material.SmoothPlastic,
+			m
+		)
+		local pCap = makePart(
+			"Cap",
+			Vector3.new(2.3, 0.7, 2.2),
+			CFrame.new(0, 13.3, 0),
+			Color3.fromRGB(48, 122, 212),
+			Enum.Material.SmoothPlastic,
+			m
+		)
+
+		local bb = Instance.new("BillboardGui")
+		bb.Name = "PeerName"
+		bb.Size = UDim2.fromOffset(140, 28)
+		bb.StudsOffset = Vector3.new(0, 2.5, 0)
+		bb.MaxDistance = 240
+		bb.Adornee = pCap
+		bb.Parent = m
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.fromScale(1, 1)
+		lbl.BackgroundTransparency = 0.35
+		lbl.BackgroundColor3 = Color3.fromRGB(16, 22, 34)
+		lbl.BorderSizePixel = 0
+		lbl.Font = Enum.Font.GothamBold
+		lbl.TextSize = 12
+		lbl.TextColor3 = Color3.fromRGB(218, 240, 255)
+		lbl.Text = peer.displayName
+		lbl.Parent = bb
+		local c = Instance.new("UICorner")
+		c.CornerRadius = UDim.new(0, 6)
+		c.Parent = lbl
+
+		local created: PeerVisual = {
+			model = m,
+			torso = pTorso,
+			head = pHead,
+			cap = pCap,
+			parts = {
+				{ part = pTorso, baseTransparency = 0 },
+				{ part = pHead, baseTransparency = 0 },
+				{ part = pCap, baseTransparency = 0 },
+			},
+			billboard = bb,
+		}
+		peerVisuals[peer.userId] = created
+		return created
+	end
+
+	function renderer.sync(
+		_self: RendererInstance,
+		sim: WorldSim,
+		dt: number,
+		peers: { [number]: PeerSnapshot }?
+	)
 		animClock += dt
 
 		-- 1. Hydrate nearby spans and cull distant ones
@@ -852,6 +1022,36 @@ function SliceRenderer.new(): RendererInstance
 		visor.CFrame = lookCf * CFrame.new(0, 4.95 + jumpStretch * 1.4, -1.05)
 		footL.CFrame = lookCf * CFrame.new(-0.52, 0.42 + math.max(0, stride * 0.35), -stride)
 		footR.CFrame = lookCf * CFrame.new(0.52, 0.42 + math.max(0, -stride * 0.35), stride)
+
+		-- 5. Sync Social Hub & Cross-Slice Multiplayer Peers
+		local activePeerIds: { [number]: boolean } = {}
+		if peers ~= nil then
+			for userId, peer in peers do
+				activePeerIds[userId] = true
+				local pVis = ensurePeerVisual(peer)
+				local peerSlice: SliceId = { axis = peer.axis, index = peer.sliceIndex }
+				local peerOpacity = VisibilityController.getSliceOpacity(sim, peerSlice)
+				applyOpacityList(pVis.parts, peerOpacity)
+				pVis.billboard.Enabled = peerOpacity > 0.35
+				if peerOpacity > 0.01 then
+					local peerStuds = Coordinates.toWorldStuds(peerSlice, peer.s, peer.y)
+					local peerPos = Vector3.new(peerStuds.x, peerStuds.y, peerStuds.z)
+					local peerFwd = if peer.axis == "X"
+						then Vector3.new(peer.facingDir, 0, 0)
+						else Vector3.new(0, 0, peer.facingDir)
+					local peerCf = CFrame.lookAt(peerPos, peerPos + peerFwd)
+					pVis.torso.CFrame = peerCf * CFrame.new(0, 2.1, 0)
+					pVis.head.CFrame = peerCf * CFrame.new(0, 4.25, 0)
+					pVis.cap.CFrame = peerCf * CFrame.new(0, 5.15, 0)
+				end
+			end
+		end
+		for userId, pVis in peerVisuals do
+			if not activePeerIds[userId] then
+				pVis.model:Destroy()
+				peerVisuals[userId] = nil
+			end
+		end
 	end
 
 	function renderer.destroy(_self: RendererInstance)

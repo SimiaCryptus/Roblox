@@ -32,6 +32,37 @@ local hudController = HudController.new()
 local soundEffects = SoundEffects.new()
 
 local progressRemote = ReplicatedStorage:WaitForChild("ProgressSync", 5) :: RemoteEvent?
+local presenceRemote = ReplicatedStorage:WaitForChild("PresenceSync", 5) :: RemoteEvent?
+local peers: { [number]: SliceRenderer.PeerSnapshot } = {}
+local presenceSendAccumulator = 0
+
+if presenceRemote ~= nil then
+	presenceRemote.OnClientEvent:Connect(
+		function(
+			userId: number,
+			displayName: string?,
+			axis: "X" | "Z",
+			sliceIndex: number,
+			s: number,
+			y: number,
+			facingDir: number
+		)
+			if displayName == nil then
+				peers[userId] = nil
+			else
+				peers[userId] = {
+					userId = userId,
+					displayName = displayName,
+					axis = axis,
+					sliceIndex = sliceIndex,
+					s = s,
+					y = y,
+					facingDir = facingDir,
+				}
+			end
+		end
+	)
+end
 local lastSyncedScore = -1
 local lastSyncedCoins = -1
 local lastSyncedLandmarks = -1
@@ -89,11 +120,26 @@ RunService:BindToRenderStep(
 			accumulator = 0
 		end
 
-		renderer:sync(sim, clampedFrameDt)
+		renderer:sync(sim, clampedFrameDt, peers)
 		cameraController:update(sim, clampedFrameDt)
 		local bannerInfo = transitionController:update(sim)
 		hudController:update(sim, bannerInfo, frameEvents, clampedFrameDt)
 		soundEffects:handleEvents(frameEvents)
+
+		-- Broadcast social hub & slice presence at ~12 Hz for multiplayer hub visibility
+		if presenceRemote ~= nil then
+			presenceSendAccumulator += clampedFrameDt
+			if presenceSendAccumulator >= (1 / 12) then
+				presenceSendAccumulator = 0
+				presenceRemote:FireServer(
+					sim.player.sliceId.axis,
+					sim.player.sliceId.index,
+					sim.player.s,
+					sim.player.y,
+					sim.player.facingDir
+				)
+			end
+		end
 
 		-- Sync leaderstats to server when score, coins, or landmarks change
 		if progressRemote ~= nil then

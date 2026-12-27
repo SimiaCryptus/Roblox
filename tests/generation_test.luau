@@ -26,7 +26,6 @@ local tests: { TestCase } = {
 						local hSlice = Coordinates.horizontalSlice(spec.gz)
 						local vSlice = Coordinates.verticalSlice(spec.gx)
 
-						-- Span starting at ix/iz has its left pad centered on spec.gx / spec.gz
 						local hSpan = SliceGenerator.generateSpan(seed, hSlice, ix)
 						local vSpan = SliceGenerator.generateSpan(seed, vSlice, iz)
 
@@ -57,19 +56,86 @@ local tests: { TestCase } = {
 		end,
 	},
 	{
-		name = "Starter barrier on H(0) [1->2] requires and has an open orthogonal bypass to (2, 0)",
+		name = "Origin Hub planes H(0) and V(0) have zero enemies, zero barriers, level gates, and working hub pointers",
+		fn = function()
+			local seed = Config.DEFAULT_WORLD_SEED
+			local hHub = Coordinates.horizontalSlice(0)
+			local vHub = Coordinates.verticalSlice(0)
+
+			for k = -8, 8 do
+				assert(
+					IntersectionRules.isBarrierSpan(seed, "X", 0, k) == false,
+					`H(0) must have no barriers at span {k}`
+				)
+				assert(
+					IntersectionRules.isBarrierSpan(seed, "Z", 0, k) == false,
+					`V(0) must have no barriers at span {k}`
+				)
+
+				local gateX = IntersectionRules.getAt(seed, k, 0)
+				local gateZ = IntersectionRules.getAt(seed, 0, k)
+				assert(
+					gateX.exists and gateX.isHubGate and gateX.hubGateLabel ~= nil,
+					"Missing H(0) level gate"
+				)
+				assert(
+					gateZ.exists and gateZ.isHubGate and gateZ.hubGateLabel ~= nil,
+					"Missing V(0) level gate"
+				)
+
+				local hSpan = SliceGenerator.generateSpan(seed, hHub, k)
+				local vSpan = SliceGenerator.generateSpan(seed, vHub, k)
+				assert(#hSpan.enemySpawns == 0, `H(0) hub span {k} must spawn 0 enemies`)
+				assert(#vSpan.enemySpawns == 0, `V(0) hub span {k} must spawn 0 enemies`)
+			end
+
+			-- Verify hub pointer from adventure slice H(2) at s = +30 (camera facing 0 -> screen left toward V(0))
+			local ptr = Coordinates.getHubPointer(
+				Coordinates.horizontalSlice(Coordinates.latticeToTile(2)),
+				30,
+				0
+			)
+			assert(not ptr.inHub, "H(2) should not report inHub")
+			assert(ptr.targetHubName == "Hub V(0)", `Expected Hub V(0), got {ptr.targetHubName}`)
+			assert(
+				ptr.screenDir == -1 and ptr.distanceTiles == 30,
+				"Expected pointer 30 tiles left toward s=0"
+			)
+		end,
+	},
+	{
+		name = "Adventure slices include frequent quiet reprieve spans and bypassable barriers on H(2)",
 		fn = function()
 			local seed = Config.DEFAULT_WORLD_SEED
 			assert(
-				IntersectionRules.isBarrierSpan(seed, "X", 0, 1) == true,
-				"Expected signature barrier on H(0) span 1"
+				IntersectionRules.isBarrierSpan(seed, "X", 2, 1) == true,
+				"Expected signature barrier on H(2) span 1"
 			)
 
-			local path = NavigationGraph.findPath(seed, 1, 0, 2, 0, 6)
-			assert(path ~= nil, "Expected orthogonal detour path around H(0) starter barrier")
+			local path = NavigationGraph.findPath(seed, 1, 2, 2, 2, 6, nil, true)
 			assert(
-				#(path :: any) >= 4,
-				"Detour around barrier must use at least 3 orthogonal edges (4 nodes)"
+				path ~= nil and #(path :: any) >= 4,
+				"Expected non-hub orthogonal detour around H(2) barrier"
+			)
+
+			local totalAdventureSpans = 0
+			local quietReprieveSpans = 0
+			for iz = 1, 4 do
+				local slice = Coordinates.horizontalSlice(Coordinates.latticeToTile(iz))
+				for ix = -6, 5 do
+					local span = SliceGenerator.generateSpan(seed, slice, ix)
+					if not span.isBarrier then
+						totalAdventureSpans += 1
+						if #span.enemySpawns == 0 then
+							quietReprieveSpans += 1
+						end
+					end
+				end
+			end
+			local reprieveRatio = quietReprieveSpans / math.max(1, totalAdventureSpans)
+			assert(
+				reprieveRatio >= 0.35,
+				`Expected >=35% quiet reprieve spans on adventure levels, got {reprieveRatio}`
 			)
 		end,
 	},

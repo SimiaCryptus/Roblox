@@ -8,6 +8,7 @@ local Config = {
 	FLAG_PAD_HALF_WIDTH = 2, -- 5-tile flat safety pad centered on every flag
 	FLAG_HEIGHT_TILES = 4.5,
 	FLAG_INTERACT_HALF_WIDTH = 1.15,
+	HUB_GROUND_Y = 3,
 	MIN_GROUND_Y = 2,
 	MAX_GROUND_Y = 8,
 	PIT_DEATH_Y = -4,
@@ -47,26 +48,33 @@ local Config = {
 	TRANSITION_ORBIT_TIME = 0.90,
 	TRANSITION_COLLAPSE_TIME = 0.40,
 
-	-- Camera Settings
-	CAMERA_FOV_2D = 20,
-	CAMERA_DISTANCE_2D = 106, -- studs
-	CAMERA_FOV_3D = 48,
-	CAMERA_DISTANCE_3D = 48, -- studs
-	CAMERA_ELEVATION_3D = 16, -- studs lift during 3D reveal
-	CAMERA_HEIGHT_OFFSET_TILES = 2.4,
+	-- Camera Settings (zoomed out ~17.5 x 31 tiles with generous visibility below Mario)
+	CAMERA_FOV_2D = 25,
+	CAMERA_DISTANCE_2D = 158, -- studs
+	CAMERA_FOV_3D = 52,
+	CAMERA_DISTANCE_3D = 82, -- studs
+	CAMERA_ELEVATION_3D = 24, -- studs lift during 3D reveal
+	CAMERA_HEIGHT_OFFSET_TILES = 0.25, -- low anchor near ground/feet so below-Mario terrain stays in view
 
-	-- Simulation Bubble & Enemies (in lattice steps / tiles/sec)
+	-- Simulation Bubble, Pacing Caps & Enemies
 	ACTIVE_LATTICE_RADIUS = 2,
 	REVEAL_LATTICE_RADIUS = 2,
+	SPAWN_LATTICE_RADIUS = 1, -- only spawn procedural enemies within 1 lattice step of player
+	DESPAWN_DISTANCE_TILES = 64, -- cull distant undefeated enemies beyond 64 tiles to prevent buildup/lag
+	MAX_ACTIVE_ENTITIES = 12, -- hard global entity cap
+	MAX_ENTITIES_PER_SLICE = 4, -- hard per-slice crowding cap
+	MAX_ACTIVE_HUNTERS = 1, -- keep Hunters rare, memorable apex predators
+	AI_REPATH_INTERVAL = 0.45, -- seconds between graph A* recalculations per entity
+
 	ENEMY_WIDTH = 0.80,
 	ENEMY_HEIGHT = 0.85,
 	GOOMBA_SPEED = 3.2,
 	KOOPA_SPEED = 3.8,
 	SHELL_SPEED = 15.5,
-	HUNTER_SPEED = 5.8,
-	WANDERER_SPEED = 4.6,
-	GUARDIAN_SPEED = 4.4,
-	ENEMY_FLAG_COOLDOWN = 1.8,
+	HUNTER_SPEED = 5.6,
+	WANDERER_SPEED = 4.5,
+	GUARDIAN_SPEED = 4.3,
+	ENEMY_FLAG_COOLDOWN = 2.2,
 	FLAG_EMERGENCE_TELEGRAPH_TIME = 0.75,
 }
 

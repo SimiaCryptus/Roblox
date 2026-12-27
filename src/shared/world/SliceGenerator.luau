@@ -1,6 +1,7 @@
 --!strict
 
 local Config = require("../Config")
+local Coordinates = require("../math/Coordinates")
 local IntersectionRules = require("./IntersectionRules")
 local SeedHash = require("../math/SeedHash")
 local Types = require("../Types")
@@ -111,15 +112,18 @@ function SliceGenerator.generateSpan(
 	local axisCode = if sliceId.axis == "X" then 1 else 2
 	local rng = SeedHash.createStream(worldSeed, SALT_SPAN, axisCode, sliceId.index, spanIndex)
 
+	local isOriginHub = Coordinates.isOriginHubSlice(sliceId)
 	local isBarrier = onLattice
+		and not isOriginHub
 		and IntersectionRules.isBarrierSpan(worldSeed, sliceId.axis, sliceLattice, spanIndex)
 	local archetype: SpanArchetype = "Flat"
 
-	if isBarrier then
+	if isOriginHub then
+		-- Origin Hub planes H(0) and V(0) are pit-free social promenades with optional HighLow pavilions
+		archetype = if spanIndex % 2 == 0 then "Flat" else "HighLow"
+	elseif isBarrier then
 		archetype =
 			IntersectionRules.getBarrierKind(worldSeed, sliceId.axis, sliceLattice, spanIndex)
-	elseif sliceId.axis == "X" and sliceLattice == 0 and spanIndex == 0 then
-		archetype = "Stepped"
 	else
 		local pick = rng:nextInt(1, #NORMAL_ARCHETYPES)
 		archetype = NORMAL_ARCHETYPES[pick]
@@ -292,10 +296,10 @@ function SliceGenerator.generateSpan(
 		clearAirColumn(tiles, s, rightY + 1, rightY + 8)
 	end
 
-	-- 4. Populate deterministic enemy spawns
+	-- 4. Populate paced, reprieve-rich enemy spawns (ZERO spawns in Origin Hub slices H(0) and V(0)!)
 	local enemyRng =
 		SeedHash.createStream(worldSeed, SALT_ENEMY, axisCode, sliceId.index, spanIndex)
-	local manhattan = math.abs(sliceLattice) + math.abs(spanIndex)
+	local tierDistance = math.max(math.abs(sliceLattice), math.abs(spanIndex))
 
 	local function tryAddEnemy(
 		slotLabel: string,
@@ -308,7 +312,6 @@ function SliceGenerator.generateSpan(
 		if gy == nil then
 			return
 		end
-		-- Do not spawn inside a BarrierWall monolith column
 		if
 			SliceGenerator.getTile({
 				key = "",
@@ -339,37 +342,61 @@ function SliceGenerator.generateSpan(
 		})
 	end
 
-	if sliceId.axis == "X" and sliceLattice == 0 and spanIndex == 0 then
-		-- Starter span [0, 24] on H(0): guaranteed Goomba + LocalKoopa for stomping & shell kicks
-		tryAddEnemy("starter_goomba", startTile + 9, "Goomba", -1)
-		tryAddEnemy("starter_koopa", startTile + 17, "LocalKoopa", -1)
-	elseif not isBarrier then
-		if enemyRng:nextChance(0.82) then
-			local s1 = enemyRng:nextInt(innerStart + 2, innerEnd - 2)
-			local roll = enemyRng:nextFloat()
-			local arch1: EnemyArchetype = "Goomba"
-			if manhattan >= 2 and roll < 0.22 then
-				arch1 = "Hunter"
-			elseif manhattan >= 1 and roll < 0.45 then
+	-- Deterministic Reprieve Rhythm:
+	-- * Origin Hubs (H(0) and V(0)): 100% safe social zones (0 enemies)
+	-- * Every 3rd adventure span + 25% additional quiet chance: Reprieve span (0 enemies, pure platforming/coins)
+	local isScheduledReprieve = ((math.abs(spanIndex * 3 + sliceLattice * 5) % 3) == 1)
+		or enemyRng:nextChance(0.25)
+
+	if not isOriginHub and not isBarrier and not isScheduledReprieve then
+		local s1 = enemyRng:nextInt(innerStart + 4, innerEnd - 4)
+		local roll = enemyRng:nextFloat()
+		local arch1: EnemyArchetype = "Goomba"
+
+		if tierDistance <= 2 then
+			-- Tier I near hub: gentle classic encounters only
+			arch1 = if roll < 0.58 then "Goomba" else "LocalKoopa"
+		elseif tierDistance <= 4 then
+			-- Tier II mid-range: introduce DimensionalKoopa & Wanderer
+			if roll < 0.14 then
+				arch1 = "Wanderer"
+			elseif roll < 0.38 then
 				arch1 = "DimensionalKoopa"
-			elseif roll < 0.72 then
+			elseif roll < 0.68 then
 				arch1 = "LocalKoopa"
+			else
+				arch1 = "Goomba"
 			end
-			local dir1 = if enemyRng:nextChance(0.5) then 1 else -1
-			tryAddEnemy("e1", s1, arch1, dir1)
+		else
+			-- Tier III deep frontier: full ecology including rare Hunters & Guardians
+			if roll < 0.12 then
+				arch1 = "Hunter"
+			elseif roll < 0.28 then
+				arch1 = "Guardian"
+			elseif roll < 0.46 then
+				arch1 = "Wanderer"
+			elseif roll < 0.68 then
+				arch1 = "DimensionalKoopa"
+			elseif roll < 0.84 then
+				arch1 = "LocalKoopa"
+			else
+				arch1 = "Goomba"
+			end
 		end
 
-		if manhattan >= 1 and enemyRng:nextChance(0.48) then
-			local s2 = enemyRng:nextInt(innerStart + 3, innerEnd - 3)
-			local roll2 = enemyRng:nextFloat()
-			local arch2: EnemyArchetype = "Goomba"
-			if manhattan >= 2 and roll2 < 0.35 then
-				arch2 = "Wanderer"
-			elseif manhattan >= 2 and roll2 < 0.55 then
-				arch2 = "Guardian"
-			end
+		local dir1 = if enemyRng:nextChance(0.5) then 1 else -1
+		tryAddEnemy("e1", s1, arch1, dir1)
+
+		-- Rare second small enemy only on Tier II+ wide spans so levels never feel crowded
+		if
+			tierDistance >= 3
+			and (archetype == "Flat" or archetype == "HighLow")
+			and enemyRng:nextChance(0.24)
+		then
+			local offsetS = if s1 < (innerStart + innerEnd) * 0.5 then s1 + 6 else s1 - 6
+			local clampedS2 = math.clamp(offsetS, innerStart + 3, innerEnd - 3)
 			local dir2 = if enemyRng:nextChance(0.5) then 1 else -1
-			tryAddEnemy("e2", s2, arch2, dir2)
+			tryAddEnemy("e2", clampedS2, "Goomba", dir2)
 		end
 	end
 

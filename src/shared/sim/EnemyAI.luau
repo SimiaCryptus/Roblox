@@ -116,9 +116,18 @@ local function beginFlagSwitch(
 	entity: EntityState,
 	flag: IntersectionSpec,
 	newDir: number
-)
+): boolean
 	local fromSlice = entity.sliceId
 	local targetSlice, targetS = Coordinates.switchAtIntersection(fromSlice, flag.gx, flag.gz)
+
+	-- Origin Hub Sanctuary Rule: enemies cannot enter the public social hub planes H(0) or V(0)
+	if Coordinates.isOriginHubSlice(targetSlice) then
+		entity.flagCooldown = Config.ENEMY_FLAG_COOLDOWN
+		entity.dir = -entity.dir
+		entity.cachedNextIx = nil
+		entity.cachedNextIz = nil
+		return false
+	end
 
 	entity.sliceId = targetSlice
 	entity.s = targetS
@@ -128,6 +137,8 @@ local function beginFlagSwitch(
 	entity.dir = if newDir >= 0 then 1 else -1
 	entity.emergeTimer = Config.FLAG_EMERGENCE_TELEGRAPH_TIME
 	entity.flagCooldown = Config.ENEMY_FLAG_COOLDOWN + Config.FLAG_EMERGENCE_TELEGRAPH_TIME
+	entity.cachedNextIx = nil
+	entity.cachedNextIz = nil
 
 	ctx.nextTelegraphId += 1
 	table.insert(ctx.telegraphs, {
@@ -151,6 +162,7 @@ local function beginFlagSwitch(
 		y = flag.groundY + 1,
 		detail = entity.archetype,
 	})
+	return true
 end
 
 -- Computes desired travel direction (and optional flag pivot) toward a target lattice intersection
@@ -172,30 +184,22 @@ local function steerAlongGraphToward(
 		else Coordinates.latticeToTile(curIz)
 	local distToFlag = math.abs(entity.s - flagS)
 
-	local path = NavigationGraph.findPath(
-		ctx.worldSeed,
-		curIx,
-		curIz,
-		goalIx,
-		goalIz,
-		10,
-		avoidFirstNeighborKey
-	)
-	if path == nil and avoidFirstNeighborKey ~= nil then
-		path = NavigationGraph.findPath(ctx.worldSeed, curIx, curIz, goalIx, goalIz, 10, nil)
-	end
-
-	if path == nil or #path < 2 then
-		-- Already at goal lattice node: if goal is on the orthogonal slice (e.g. player is on orthogonal slice), switch!
-		if
-			curIx == goalIx
-			and curIz == goalIz
-			and not Coordinates.slicesEqual(entity.sliceId, ctx.player.sliceId)
-		then
-			if flagHere ~= nil and distToFlag <= 0.65 then
+	-- Already at goal lattice node: if player is on orthogonal non-hub slice here, switch!
+	if curIx == goalIx and curIz == goalIz then
+		entity.cachedNextIx = nil
+		entity.cachedNextIz = nil
+		if not Coordinates.slicesEqual(entity.sliceId, ctx.player.sliceId) then
+			local targetSlice, targetS = Coordinates.switchAtIntersection(
+				entity.sliceId,
+				Coordinates.latticeToTile(curIx),
+				Coordinates.latticeToTile(curIz)
+			)
+			if
+				not Coordinates.isOriginHubSlice(targetSlice)
+				and flagHere ~= nil
+				and distToFlag <= 0.65
+			then
 				if entity.flagCooldown <= 0 then
-					local targetSlice, targetS =
-						Coordinates.switchAtIntersection(entity.sliceId, flagHere.gx, flagHere.gz)
 					local chaseDir = 1
 					if Coordinates.slicesEqual(targetSlice, ctx.player.sliceId) then
 						chaseDir = signNonZero(ctx.player.s - targetS, 1)
@@ -213,9 +217,47 @@ local function steerAlongGraphToward(
 		return
 	end
 
-	local nextNode = path[2]
-	local dx = nextNode.ix - curIx
-	local dz = nextNode.iz - curIz
+	-- Throttle A* pathfinding via entity.aiTimer & cached next hop to prevent CPU spikes
+	local needRepath = entity.aiTimer <= 0
+		or entity.cachedNextIx == nil
+		or entity.cachedNextIz == nil
+		or (curIx == entity.cachedNextIx and curIz == entity.cachedNextIz)
+
+	if needRepath then
+		entity.aiTimer = Config.AI_REPATH_INTERVAL
+		local path = NavigationGraph.findPath(
+			ctx.worldSeed,
+			curIx,
+			curIz,
+			goalIx,
+			goalIz,
+			10,
+			avoidFirstNeighborKey,
+			true
+		)
+		if path == nil and avoidFirstNeighborKey ~= nil then
+			path =
+				NavigationGraph.findPath(ctx.worldSeed, curIx, curIz, goalIx, goalIz, 10, nil, true)
+		end
+
+		if path ~= nil and #path >= 2 then
+			entity.cachedNextIx = path[2].ix
+			entity.cachedNextIz = path[2].iz
+		else
+			entity.cachedNextIx = nil
+			entity.cachedNextIz = nil
+		end
+	end
+
+	if entity.cachedNextIx == nil or entity.cachedNextIz == nil then
+		if math.abs(flagS - entity.s) > 0.25 then
+			entity.dir = signNonZero(flagS - entity.s, entity.dir)
+		end
+		return
+	end
+
+	local dx = (entity.cachedNextIx :: number) - curIx
+	local dz = (entity.cachedNextIz :: number) - curIz
 	local neededAxis: "X" | "Z" = if dx ~= 0 then "X" else "Z"
 	local neededDir = if neededAxis == "X" then signNonZero(dx, 1) else signNonZero(dz, 1)
 
@@ -300,18 +342,31 @@ local function stepWandererAI(ctx: SimContext, entity: EntityState)
 			else Coordinates.latticeToTile(curIz)
 		if entity.targetIx == nil or math.abs(entity.s - flagS) <= 0.6 then
 			local neighbors = NavigationGraph.getNeighbors(ctx.worldSeed, curIx, curIz)
-			if #neighbors > 0 then
+			local orthogonalNeighbors: { NavigationGraph.GraphEdge } = {}
+			local validNeighbors: { NavigationGraph.GraphEdge } = {}
+			for _, edge in neighbors do
+				local onOriginHub = (edge.axis == "X" and curIz == 0)
+					or (edge.axis == "Z" and curIx == 0)
+				if not onOriginHub then
+					table.insert(validNeighbors, edge)
+					if edge.axis ~= entity.sliceId.axis and edge.toIx ~= 0 and edge.toIz ~= 0 then
+						table.insert(orthogonalNeighbors, edge)
+					end
+				end
+			end
+			local pool = if #orthogonalNeighbors > 0 then orthogonalNeighbors else validNeighbors
+			if #pool > 0 then
 				local pick = SeedHash.intRange(
 					ctx.worldSeed,
 					SALT_AI,
 					1,
-					#neighbors,
+					#pool,
 					entity.id,
 					ctx.tickCount,
 					curIx * 31 + curIz
 				)
-				entity.targetIx = neighbors[pick].toIx
-				entity.targetIz = neighbors[pick].toIz
+				entity.targetIx = pool[pick].toIx
+				entity.targetIz = pool[pick].toIz
 			end
 		end
 	end
@@ -411,6 +466,9 @@ function EnemyAI.stepAll(ctx: SimContext, dt: number)
 			end
 			if entity.shellSafeTimer > 0 then
 				entity.shellSafeTimer = math.max(0, entity.shellSafeTimer - dt)
+			end
+			if entity.aiTimer > 0 then
+				entity.aiTimer = math.max(0, entity.aiTimer - dt)
 			end
 
 			if entity.emergeTimer > 0 then

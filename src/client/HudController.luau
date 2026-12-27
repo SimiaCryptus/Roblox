@@ -61,7 +61,7 @@ function HudController.new(): HudInstance
 	local statusCard = Instance.new("Frame")
 	statusCard.Name = "StatusCard"
 	statusCard.Position = UDim2.fromOffset(20, 48)
-	statusCard.Size = UDim2.fromOffset(296, 114)
+	statusCard.Size = UDim2.fromOffset(324, 144)
 	statusCard.BackgroundColor3 = Color3.fromRGB(16, 20, 30)
 	statusCard.BackgroundTransparency = 0.18
 	statusCard.BorderSizePixel = 0
@@ -71,7 +71,7 @@ function HudController.new(): HudInstance
 
 	local sliceBadge = Instance.new("TextLabel")
 	sliceBadge.Position = UDim2.fromOffset(14, 10)
-	sliceBadge.Size = UDim2.fromOffset(268, 28)
+	sliceBadge.Size = UDim2.fromOffset(296, 28)
 	sliceBadge.BackgroundColor3 = Color3.fromRGB(196, 102, 54)
 	sliceBadge.BorderSizePixel = 0
 	sliceBadge.Font = Enum.Font.GothamBlack
@@ -83,7 +83,7 @@ function HudController.new(): HudInstance
 
 	local coordsLabel = Instance.new("TextLabel")
 	coordsLabel.Position = UDim2.fromOffset(14, 44)
-	coordsLabel.Size = UDim2.fromOffset(268, 20)
+	coordsLabel.Size = UDim2.fromOffset(296, 20)
 	coordsLabel.BackgroundTransparency = 1
 	coordsLabel.Font = Enum.Font.Code
 	coordsLabel.TextSize = 14
@@ -93,8 +93,8 @@ function HudController.new(): HudInstance
 	coordsLabel.Parent = statusCard
 
 	local statsRow = Instance.new("TextLabel")
-	statsRow.Position = UDim2.fromOffset(14, 70)
-	statsRow.Size = UDim2.fromOffset(268, 30)
+	statsRow.Position = UDim2.fromOffset(14, 68)
+	statsRow.Size = UDim2.fromOffset(296, 26)
 	statsRow.BackgroundTransparency = 1
 	statsRow.Font = Enum.Font.GothamBold
 	statsRow.TextSize = 15
@@ -102,6 +102,19 @@ function HudController.new(): HudInstance
 	statsRow.TextColor3 = Color3.fromRGB(255, 238, 172)
 	statsRow.Text = "♥♥♥   ● 00   ★ 0   000000"
 	statsRow.Parent = statusCard
+
+	local hubPointerBadge = Instance.new("TextLabel")
+	hubPointerBadge.Name = "HubPointer"
+	hubPointerBadge.Position = UDim2.fromOffset(14, 102)
+	hubPointerBadge.Size = UDim2.fromOffset(296, 30)
+	hubPointerBadge.BackgroundColor3 = Color3.fromRGB(36, 74, 62)
+	hubPointerBadge.BorderSizePixel = 0
+	hubPointerBadge.Font = Enum.Font.GothamBold
+	hubPointerBadge.TextSize = 13
+	hubPointerBadge.TextColor3 = Color3.fromRGB(224, 255, 234)
+	hubPointerBadge.Text = "⌂ ORIGIN HUB · SAFE ZONE"
+	hubPointerBadge.Parent = statusCard
+	addCorner(hubPointerBadge, 7)
 
 	-- 2. Top-Right 5x5 Topological Lattice Minimap
 	local mapCard = Instance.new("Frame")
@@ -273,14 +286,48 @@ function HudController.new(): HudInstance
 			toastTimer = math.max(0, toastTimer - dt)
 		end
 
-		-- Update Top-Left Status Card
+		-- Update Top-Left Status Card & Origin Hub Pointer
 		local sliceName = Coordinates.sliceDisplayName(p.sliceId)
-		if p.sliceId.axis == "X" then
+		local inOriginHub = Coordinates.isOriginHubSlice(p.sliceId)
+		if inOriginHub then
+			local axisLabel = if p.sliceId.axis == "X" then "EAST / WEST" else "NORTH / SOUTH"
+			sliceBadge.Text = `⌂ HUB {sliceName}  ·  {axisLabel} PROMENADE`
+			sliceBadge.BackgroundColor3 = Color3.fromRGB(184, 138, 38)
+		elseif p.sliceId.axis == "X" then
 			sliceBadge.Text = `SLICE {sliceName}  ·  EAST / WEST`
 			sliceBadge.BackgroundColor3 = Color3.fromRGB(192, 98, 52)
 		else
 			sliceBadge.Text = `SLICE {sliceName}  ·  NORTH / SOUTH`
 			sliceBadge.BackgroundColor3 = Color3.fromRGB(52, 122, 184)
+		end
+
+		local hubPtr = Coordinates.getHubPointer(p.sliceId, p.s, p.cameraFacing)
+		if hubPtr.atOriginPlaza then
+			hubPointerBadge.Text = "⌂ ORIGIN PLAZA (0, 0)  ·  SOCIAL HUB"
+			hubPointerBadge.BackgroundColor3 = Color3.fromRGB(44, 112, 78)
+			hubPointerBadge.TextColor3 = Color3.fromRGB(235, 255, 240)
+		elseif hubPtr.inHub then
+			local arrow = if hubPtr.screenDir < 0
+				then "◀"
+				elseif hubPtr.screenDir > 0 then "▶"
+				else "●"
+			hubPointerBadge.Text =
+				`⌂ SAFE HUB (LEVEL SELECT) · Plaza {arrow} {hubPtr.distanceTiles}t`
+			hubPointerBadge.BackgroundColor3 = Color3.fromRGB(44, 102, 74)
+			hubPointerBadge.TextColor3 = Color3.fromRGB(232, 255, 238)
+		else
+			if hubPtr.worldDirS == 0 then
+				hubPointerBadge.Text =
+					`⌂ AT {string.upper(hubPtr.targetHubName)} GATE  ([W / ↑] ENTER)`
+				hubPointerBadge.BackgroundColor3 = Color3.fromRGB(164, 122, 34)
+				hubPointerBadge.TextColor3 = Color3.fromRGB(255, 248, 214)
+			else
+				local arrow = if hubPtr.screenDir < 0 then "◀" else "▶"
+				hubPointerBadge.Text =
+					`⌂ {string.upper(hubPtr.targetHubName)} POINTER:  {arrow} {hubPtr.distanceTiles} TILES`
+				hubPointerBadge.BackgroundColor3 = Color3.fromRGB(46, 62, 98)
+				hubPointerBadge.TextColor3 = Color3.fromRGB(255, 232, 148)
+			end
 		end
 
 		local grid3 = Coordinates.toGrid3D(p.sliceId, p.s, p.y)
@@ -331,9 +378,16 @@ function HudController.new(): HudInstance
 				if dx == 0 and dz == 0 then
 					widget.dot.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 					widget.dot.BackgroundTransparency = 0
+				elseif ix == 0 and iz == 0 then
+					widget.dot.BackgroundTransparency = 0
+					widget.dot.BackgroundColor3 = Color3.fromRGB(255, 214, 72)
 				elseif not spec.exists then
 					widget.dot.BackgroundTransparency = 0.82
 					widget.dot.BackgroundColor3 = Color3.fromRGB(58, 66, 84)
+				elseif ix == 0 or iz == 0 then
+					-- Origin Hub level-selection gates highlighted in warm gold
+					widget.dot.BackgroundTransparency = 0
+					widget.dot.BackgroundColor3 = Color3.fromRGB(242, 192, 78)
 				elseif spec.isLandmark then
 					widget.dot.BackgroundTransparency = 0
 					widget.dot.BackgroundColor3 = if p.reachedLandmarks[iKey]
@@ -351,18 +405,20 @@ function HudController.new(): HudInstance
 					local isBarrierH = IntersectionRules.isBarrierSpan(sim.worldSeed, "X", iz, ix)
 					widget.hBar.BackgroundColor3 = if isBarrierH
 						then Color3.fromRGB(238, 64, 82)
+						elseif iz == 0 then Color3.fromRGB(218, 172, 62)
 						else Color3.fromRGB(76, 94, 126)
 				end
 				if dz < MINIMAP_RADIUS then
 					local isBarrierV = IntersectionRules.isBarrierSpan(sim.worldSeed, "Z", ix, iz)
 					widget.vBar.BackgroundColor3 = if isBarrierV
 						then Color3.fromRGB(238, 64, 82)
+						elseif ix == 0 then Color3.fromRGB(218, 172, 62)
 						else Color3.fromRGB(76, 94, 126)
 				end
 			end
 		end
 
-		-- Update Flag Prompt
+		-- Update Flag Prompt (with Level Selection & Hub Sanctuary labels!)
 		if p.mode == "Play2D" and p.overlappingFlag ~= nil then
 			local destSlice, _ = Coordinates.switchAtIntersection(
 				p.sliceId,
@@ -370,8 +426,19 @@ function HudController.new(): HudInstance
 				p.overlappingFlag.gz
 			)
 			local destName = Coordinates.sliceDisplayName(destSlice)
-			promptLabel.Text =
-				`[W / ↑] Rotate into {destName}    ·    [Q / E] Orbit Left / Right`
+			if Coordinates.isOriginHubSlice(destSlice) then
+				promptLabel.Text =
+					`[W / ↑] Return to Origin Hub {destName} (Safe Zone)   ·   [Q / E] Orbit`
+			elseif
+				Coordinates.isOriginHubSlice(p.sliceId)
+				and p.overlappingFlag.hubGateLabel ~= nil
+				and not (p.overlappingFlag.ix == 0 and p.overlappingFlag.iz == 0)
+			then
+				promptLabel.Text = `[W / ↑] Enter {p.overlappingFlag.hubGateLabel}`
+			else
+				promptLabel.Text =
+					`[W / ↑] Rotate into {destName}    ·    [Q / E] Orbit Left / Right`
+			end
 			promptFrame.Visible = true
 		else
 			promptFrame.Visible = false

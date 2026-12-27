@@ -96,7 +96,8 @@ function NavigationGraph.findPath(
 	goalIx: number,
 	goalIz: number,
 	maxRadius: number?,
-	avoidDirectFirstNeighborKey: string?
+	avoidDirectFirstNeighborKey: string?,
+	forbidOriginHubSlices: boolean?
 ): { LatticeCoord }?
 	local radius = maxRadius or 10
 	local startKey = Coordinates.intersectionKey(startIx, startIz)
@@ -155,8 +156,17 @@ function NavigationGraph.findPath(
 			closed[current.key] = true
 			local edges = NavigationGraph.getNeighbors(worldSeed, current.ix, current.iz)
 			for _, edge in edges do
+				-- When forbidOriginHubSlices is true, enemies may cross X=0 or Z=0 on perpendicular adventure slices,
+				-- but may not travel ALONG H(0) (axis=="X" at iz==0) or V(0) (axis=="Z" at ix==0) unless starting there.
+				local usesOriginHub = forbidOriginHubSlices == true
+					and not (current.key == startKey and (startIx == 0 or startIz == 0))
+					and (
+						(edge.axis == "X" and current.iz == 0)
+						or (edge.axis == "Z" and current.ix == 0)
+					)
 				if
-					math.abs(edge.toIx - startIx) <= radius
+					not usesOriginHub
+					and math.abs(edge.toIx - startIx) <= radius
 					and math.abs(edge.toIz - startIz) <= radius
 				then
 					local nextKey = Coordinates.intersectionKey(edge.toIx, edge.toIz)
@@ -190,7 +200,7 @@ function NavigationGraph.findPath(
 	return nil
 end
 
--- Builds a deterministic 4-corner patrol loop starting at (ix, iz) for Guardian enemies
+-- Builds a deterministic 4-corner patrol loop away from Origin Hub planes (ix~=0, iz~=0) for Guardian enemies
 function NavigationGraph.buildGuardianLoop(
 	worldSeed: number,
 	ix: number,
@@ -198,6 +208,16 @@ function NavigationGraph.buildGuardianLoop(
 ): { LatticeCoord }
 	local bx = if ix % 2 == 0 then ix else ix - 1
 	local bz = if iz % 2 == 0 then iz else iz - 1
+	if bx == 0 then
+		bx = 1
+	elseif bx == -1 then
+		bx = -2
+	end
+	if bz == 0 then
+		bz = 1
+	elseif bz == -1 then
+		bz = -2
+	end
 	local candidates = {
 		{ ix = bx, iz = bz },
 		{ ix = bx + 1, iz = bz },

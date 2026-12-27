@@ -46,6 +46,49 @@ function Coordinates.sliceDisplayName(sliceId: SliceId): string
 	return `V({latticeIdx})`
 end
 
+-- Origin planes H(0) (Z=0) and V(0) (X=0) serve as enemy-free public social hubs & level-selection boulevards
+function Coordinates.isOriginHubSlice(sliceId: SliceId): boolean
+	return sliceId.index == 0
+end
+
+export type HubPointerInfo = {
+	inHub: boolean,
+	atOriginPlaza: boolean,
+	targetHubName: string,
+	distanceTiles: number,
+	screenDir: number, -- -1 = screen left, +1 = screen right, 0 = right here
+	worldDirS: number, -- -1 or +1 along active slice s toward s=0
+}
+
+-- Computes direction and distance along the current slice toward the Origin Hub planes (H(0) / V(0)).
+-- Because H(0) and V(0) form an infinite '+' cross through (0, 0), EVERY slice H(iz) crosses V(0) at s = 0
+-- and EVERY slice V(ix) crosses H(0) at s = 0!
+function Coordinates.getHubPointer(
+	sliceId: SliceId,
+	s: number,
+	cameraFacing: number
+): HubPointerInfo
+	local inHub = Coordinates.isOriginHubSlice(sliceId)
+	local distTiles = math.floor(math.abs(s) + 0.5)
+	local atGateOrPlaza = math.abs(s) <= 1.5
+	local worldDirS = if atGateOrPlaza then 0 elseif s > 0 then -1 else 1
+	local screenDir = worldDirS * Coordinates.screenRightSign(cameraFacing)
+
+	local targetHubName = if inHub
+		then "Origin Plaza (0, 0)"
+		elseif sliceId.axis == "X" then "Hub V(0)"
+		else "Hub H(0)"
+
+	return {
+		inHub = inHub,
+		atOriginPlaza = inHub and atGateOrPlaza,
+		targetHubName = targetHubName,
+		distanceTiles = distTiles,
+		screenDir = screenDir,
+		worldDirS = worldDirS,
+	}
+end
+
 function Coordinates.intersectionKey(ix: number, iz: number): string
 	return `{ix},{iz}`
 end

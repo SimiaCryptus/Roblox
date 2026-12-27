@@ -31,25 +31,18 @@ local tests: { TestCase } = {
 			local sim = WorldSimulation.new(Config.DEFAULT_WORLD_SEED)
 			sim.entities = {}
 
-			local origin = IntersectionRules.getAt(sim.worldSeed, 0, 0)
-			sim.player.sliceId = Coordinates.horizontalSlice(0)
-			sim.player.s = 0
-			sim.player.y = origin.groundY + 1
+			local flag11 = IntersectionRules.getAt(sim.worldSeed, 1, 1)
+			local h1 = Coordinates.horizontalSlice(flag11.gz)
+			local v1 = Coordinates.verticalSlice(flag11.gx)
+			sim.player.sliceId = h1
+			sim.player.s = flag11.gx
+			sim.player.y = flag11.groundY + 1
 
-			-- Spawn a fast-moving Koopa Shell on H(0) sliding across the screen
-			local shell = sim:spawnEntity(
-				"Shell",
-				Coordinates.horizontalSlice(0),
-				-4,
-				origin.groundY + 1,
-				1,
-				nil
-			)
+			local shell = sim:spawnEntity("Shell", h1, flag11.gx - 4, flag11.groundY + 1, 1, nil)
 			shell.shellMoving = true
 			local prevShellS = shell.s
 			local totalShellDistance = 0
 
-			-- Trigger voluntary flag interaction at (0, 0)
 			local activateInp = neutralInput()
 			activateInp.interactPressed = true
 			local startEvents = sim:step(activateInp, 1 / 60)
@@ -82,8 +75,8 @@ local tests: { TestCase } = {
 			assert(sawRevealMidpoint, "Expected 3D reveal alpha > 0.8 during orbit")
 			assert(sim.player.mode == "Play2D", "Expected transition to complete back to Play2D")
 			assert(
-				Coordinates.slicesEqual(sim.player.sliceId, Coordinates.verticalSlice(0)),
-				"Expected player slice to switch from H(0) to V(0)"
+				Coordinates.slicesEqual(sim.player.sliceId, v1),
+				"Expected switch from H(1) to V(1)"
 			)
 			assert(
 				totalShellDistance > 20,
@@ -97,23 +90,18 @@ local tests: { TestCase } = {
 			local sim = WorldSimulation.new(Config.DEFAULT_WORLD_SEED)
 			sim.entities = {}
 
-			local origin = IntersectionRules.getAt(sim.worldSeed, 0, 0)
-			-- Put player in V(0) standing directly on intersection (0, y, 0) with zero invulnerability
-			sim.player.sliceId = Coordinates.verticalSlice(0)
-			sim.player.s = 0
-			sim.player.y = origin.groundY + 1
+			local flag11 = IntersectionRules.getAt(sim.worldSeed, 1, 1)
+			local h1 = Coordinates.horizontalSlice(flag11.gz)
+			local v1 = Coordinates.verticalSlice(flag11.gx)
+
+			sim.player.sliceId = v1
+			sim.player.s = flag11.gz
+			sim.player.y = flag11.groundY + 1
 			sim.player.invulnTimer = 0
 			local startHealth = sim.player.health
 
-			-- Put a lethal sliding Shell in H(0) passing directly through (0, y, 0)
-			local orthoShell = sim:spawnEntity(
-				"Shell",
-				Coordinates.horizontalSlice(0),
-				-1.0,
-				origin.groundY + 1,
-				1,
-				nil
-			)
+			local orthoShell =
+				sim:spawnEntity("Shell", h1, flag11.gx - 1.0, flag11.groundY + 1, 1, nil)
 			orthoShell.shellMoving = true
 
 			for _ = 1, 15 do
@@ -121,54 +109,42 @@ local tests: { TestCase } = {
 			end
 
 			assert(
-				orthoShell.s > 1.0,
-				"Expected orthogonal shell to pass completely through (0, y, 0)"
+				orthoShell.s > flag11.gx + 1.0,
+				"Expected orthogonal shell to pass through intersection"
 			)
 			assert(
 				sim.player.health == startHealth,
-				"Orthogonal shell must NOT damage player in V(0)"
+				"Orthogonal shell must NOT damage player in V(1)"
 			)
 
-			-- Confirm same-slice shell DOES damage player when sharing V(0)
-			local sameSliceShell = sim:spawnEntity(
-				"Shell",
-				Coordinates.verticalSlice(0),
-				-1.0,
-				origin.groundY + 1,
-				1,
-				nil
-			)
+			local sameSliceShell =
+				sim:spawnEntity("Shell", v1, flag11.gz - 1.0, flag11.groundY + 1, 1, nil)
 			sameSliceShell.shellMoving = true
 			for _ = 1, 15 do
 				sim:step(neutralInput(), 1 / 60)
 			end
 			assert(
 				sim.player.health == startHealth - 1,
-				"Same-slice shell MUST damage player in V(0)"
+				"Same-slice shell MUST damage player in V(1)"
 			)
 		end,
 	},
 	{
-		name = "Hunter pursues player across flags and emits emergence telegraph into player's slice",
+		name = "Hunter pursues across adventure flags with telegraph, but refuses to invade Origin Hub H(0)",
 		fn = function()
 			local sim = WorldSimulation.new(Config.DEFAULT_WORLD_SEED)
 			sim.entities = {}
 
-			local origin = IntersectionRules.getAt(sim.worldSeed, 0, 0)
-			-- Player already fled through (0, 0) onto V(0) at s = 8
-			sim.player.sliceId = Coordinates.verticalSlice(0)
-			sim.player.s = 8
-			sim.player.y = origin.groundY + 1
+			local flag11 = IntersectionRules.getAt(sim.worldSeed, 1, 1)
+			local h1 = Coordinates.horizontalSlice(flag11.gz)
+			local v1 = Coordinates.verticalSlice(flag11.gx)
 
-			-- Hunter starts on H(0) at s = -3 approaching intersection (0, 0)
-			local hunter = sim:spawnEntity(
-				"Hunter",
-				Coordinates.horizontalSlice(0),
-				-3,
-				origin.groundY + 1,
-				1,
-				nil
-			)
+			-- Player fled through (1, 1) onto V(1) heading north
+			sim.player.sliceId = v1
+			sim.player.s = flag11.gz + 8
+			sim.player.y = flag11.groundY + 1
+
+			local hunter = sim:spawnEntity("Hunter", h1, flag11.gx - 3, flag11.groundY + 1, 1, nil)
 
 			local sawEmergenceEvent = false
 			local sawTelegraph = false
@@ -183,114 +159,106 @@ local tests: { TestCase } = {
 				if #sim.telegraphs > 0 then
 					sawTelegraph = true
 				end
-				if
-					Coordinates.slicesEqual(hunter.sliceId, Coordinates.verticalSlice(0))
-					and hunter.s > 2
-				then
+				if Coordinates.slicesEqual(hunter.sliceId, v1) and hunter.s > flag11.gz + 2 then
 					break
 				end
 			end
 
 			assert(
-				Coordinates.slicesEqual(hunter.sliceId, Coordinates.verticalSlice(0)),
-				"Expected Hunter to switch from H(0) into V(0) at flag (0, 0)"
+				Coordinates.slicesEqual(hunter.sliceId, v1),
+				"Expected Hunter to switch from H(1) into V(1)"
 			)
-			assert(
-				sawEmergenceEvent and sawTelegraph,
-				"Expected 0.75s flag emergence telegraph when Hunter enters slice"
-			)
-			assert(
-				hunter.s > 1.5,
-				`Expected Hunter to pursue north along V(0) after emerging, s={hunter.s}`
-			)
+			assert(sawEmergenceEvent and sawTelegraph, "Expected 0.75s emergence telegraph")
+
+			-- Now move player into Origin Hub H(0) at (1, 0) and place Hunter on V(1) approaching (1, 0)
+			local gate10 = IntersectionRules.getAt(sim.worldSeed, 1, 0)
+			sim.player.sliceId = Coordinates.horizontalSlice(0)
+			sim.player.s = gate10.gx + 5
+			sim.player.y = gate10.groundY + 1
+
+			hunter.sliceId = v1
+			hunter.s = 3.0
+			hunter.y = gate10.groundY + 1
+			hunter.flagCooldown = 0
+			hunter.emergeTimer = 0
+
+			for _ = 1, 180 do
+				sim:step(neutralInput(), 1 / 60)
+				assert(
+					not Coordinates.isOriginHubSlice(hunter.sliceId),
+					"Hunter must NEVER enter Origin Hub slice H(0) or V(0)"
+				)
+			end
 		end,
 	},
 	{
-		name = "Hunter routes around H(0) [1->2] topological barrier via orthogonal slices to reach player at (2, 0)",
+		name = "Hunter routes around H(2) [1->2] topological barrier via orthogonal adventure slices",
 		fn = function()
 			local sim = WorldSimulation.new(Config.DEFAULT_WORLD_SEED)
 			sim.entities = {}
 
-			local flag10 = IntersectionRules.getAt(sim.worldSeed, 1, 0)
-			local flag20 = IntersectionRules.getAt(sim.worldSeed, 2, 0)
+			local flag12 = IntersectionRules.getAt(sim.worldSeed, 1, 2)
+			local flag22 = IntersectionRules.getAt(sim.worldSeed, 2, 2)
+			local h2 = Coordinates.horizontalSlice(flag22.gz)
 
-			-- Place player on H(0) beyond the monolith barrier at (2, 0) (gx = 48)
-			sim.player.sliceId = Coordinates.horizontalSlice(0)
-			sim.player.s = flag20.gx
-			sim.player.y = flag20.groundY + 1
+			sim.player.sliceId = h2
+			sim.player.s = flag22.gx
+			sim.player.y = flag22.groundY + 1
 
-			-- Place Hunter on H(0) just before the barrier at (1, 0) (gx = 24)
-			local hunter = sim:spawnEntity(
-				"Hunter",
-				Coordinates.horizontalSlice(0),
-				flag10.gx + 1,
-				flag10.groundY + 1,
-				1,
-				nil
-			)
+			local hunter = sim:spawnEntity("Hunter", h2, flag12.gx + 1, flag12.groundY + 1, 1, nil)
 
 			local usedOrthogonalSlice = false
 			local reachedEastSide = false
 
-			-- Give Hunter up to 28 simulated seconds to run the ~72-tile detour + 3 flag emergences
 			for _ = 1, 28 * 60 do
 				sim:step(neutralInput(), 1 / 60)
-				if hunter.sliceId.axis == "Z" or hunter.sliceId.index ~= 0 then
+				if not Coordinates.slicesEqual(hunter.sliceId, h2) then
 					usedOrthogonalSlice = true
+					assert(
+						not Coordinates.isOriginHubSlice(hunter.sliceId),
+						"Detour must stay out of Origin Hub planes"
+					)
 				end
 				if
-					Coordinates.slicesEqual(hunter.sliceId, Coordinates.horizontalSlice(0))
-					and math.abs(hunter.s - flag20.gx) < 3.0
+					Coordinates.slicesEqual(hunter.sliceId, h2)
+					and math.abs(hunter.s - flag22.gx) < 3.0
 				then
 					reachedEastSide = true
 					break
 				end
 			end
 
-			assert(
-				usedOrthogonalSlice,
-				"Expected Hunter to pivot into orthogonal slices to bypass H(0) monolith"
-			)
+			assert(usedOrthogonalSlice, "Expected Hunter to pivot into orthogonal adventure slices")
 			assert(
 				reachedEastSide,
-				`Expected Hunter to emerge at (2, 0) on far side of barrier; final slice={hunter.sliceId.axis}:{hunter.sliceId.index} s={hunter.s}`
+				`Expected Hunter to emerge at (2, 2); final slice={hunter.sliceId.axis}:{hunter.sliceId.index} s={hunter.s}`
 			)
 		end,
 	},
 	{
-		name = "Wanderer and Guardian autonomously traverse flags across orthogonal slices",
+		name = "Wanderer and Guardian roam adventure slices while entity caps and distance culling prevent buildup",
 		fn = function()
 			local sim = WorldSimulation.new(Config.DEFAULT_WORLD_SEED)
 			sim.entities = {}
 
-			local origin = IntersectionRules.getAt(sim.worldSeed, 0, 0)
-			-- Move player far away so player doesn't collide with them
-			sim.player.sliceId = Coordinates.horizontalSlice(Coordinates.latticeToTile(-2))
-			sim.player.s = Coordinates.latticeToTile(-2)
+			local flag11 = IntersectionRules.getAt(sim.worldSeed, 1, 1)
+			local h1 = Coordinates.horizontalSlice(flag11.gz)
+			local v1 = Coordinates.verticalSlice(flag11.gx)
 
-			local wanderer = sim:spawnEntity(
-				"Wanderer",
-				Coordinates.horizontalSlice(0),
-				2,
-				origin.groundY + 1,
-				-1,
-				nil
-			)
-			local guardian = sim:spawnEntity(
-				"Guardian",
-				Coordinates.verticalSlice(0),
-				2,
-				origin.groundY + 1,
-				-1,
-				nil
-			)
+			-- Keep player safely inside Origin Hub H(0) at X=24 (within 64-tile bubble of (1,1), safe from collision)
+			sim.player.sliceId = Coordinates.horizontalSlice(0)
+			sim.player.s = flag11.gx
+			sim.player.y = Config.HUB_GROUND_Y + 1
 
-			local wandererSlices: { [string]: boolean } = {
-				[Coordinates.sliceKey(wanderer.sliceId)] = true,
-			}
-			local guardianSlices: { [string]: boolean } = {
-				[Coordinates.sliceKey(guardian.sliceId)] = true,
-			}
+			local wanderer =
+				sim:spawnEntity("Wanderer", h1, flag11.gx + 2, flag11.groundY + 1, -1, nil)
+			local guardian =
+				sim:spawnEntity("Guardian", v1, flag11.gz + 2, flag11.groundY + 1, -1, nil)
+
+			local wandererSlices: { [string]: boolean } =
+				{ [Coordinates.sliceKey(wanderer.sliceId)] = true }
+			local guardianSlices: { [string]: boolean } =
+				{ [Coordinates.sliceKey(guardian.sliceId)] = true }
 
 			for _ = 1, 20 * 60 do
 				sim:step(neutralInput(), 1 / 60)
@@ -307,14 +275,31 @@ local tests: { TestCase } = {
 				gCount += 1
 			end
 
-			assert(
-				wanderer.alive and wCount >= 2,
-				`Expected Wanderer to traverse >=2 slices, got {wCount}`
-			)
-			assert(
-				guardian.alive and gCount >= 2,
-				`Expected Guardian to patrol >=2 slices, got {gCount}`
-			)
+			assert(wCount >= 2, `Expected Wanderer to traverse >=2 adventure slices, got {wCount}`)
+			assert(gCount >= 2, `Expected Guardian to patrol >=2 adventure slices, got {gCount}`)
+
+			-- Now sweep player across 12 lattice spans (288 tiles!) on H(1) and verify hard entity cap & culling
+			sim.player.sliceId = h1
+			for spanStep = 0, 12 do
+				sim.player.s = spanStep * Config.LATTICE_SPACING
+				sim.player.y = 10
+				sim:step(neutralInput(), 1 / 60)
+				assert(
+					#sim.entities <= Config.MAX_ACTIVE_ENTITIES,
+					`Entity count {#sim.entities} exceeded MAX_ACTIVE_ENTITIES ({Config.MAX_ACTIVE_ENTITIES})`
+				)
+			end
+
+			-- Confirm early entities at s ~ 24 were automatically despawned once player reached s = 288
+			for _, ent in sim.entities do
+				local eGrid = Coordinates.toGrid3D(ent.sliceId, ent.s, ent.y)
+				local pGrid = Coordinates.toGrid3D(sim.player.sliceId, sim.player.s, sim.player.y)
+				local dist = math.max(math.abs(eGrid.x - pGrid.x), math.abs(eGrid.z - pGrid.z))
+				assert(
+					dist <= Config.DESPAWN_DISTANCE_TILES,
+					`Expected distant entity (dist={dist}) to be despawned`
+				)
+			end
 		end,
 	},
 }
