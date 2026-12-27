@@ -1,6 +1,10 @@
 --!strict
 
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Hello = require(ReplicatedStorage.Shared.Hello)
+local EscherCamera = require(script.EscherCamera)
+local GravityController = require(script.GravityController)
 
-print("[Client]", Hello.greet("Roblox Client"))
+local cameraController = EscherCamera.new()
+local gravityController = GravityController.new(cameraController)
+
+cameraController:start()
+gravityController:start()

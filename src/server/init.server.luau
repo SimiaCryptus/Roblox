@@ -1,6 +1,8 @@
 --!strict
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Hello = require(ReplicatedStorage.Shared.Hello)
+local GravityMath = require(ReplicatedStorage.Shared.GravityMath)
 
-print("[Server]", Hello.greet("Roblox Server"))
+print(
+	`[Relativity Server] Gravity kernel initialized ({#GravityMath.CUBE_ROTATIONS} cube orientations).`
+)

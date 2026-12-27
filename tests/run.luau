@@ -1,34 +1,31 @@
 --!strict
 
 local process = require("@lune/process")
-local Hello = require("../src/shared/Hello")
+local gravitySpecs = require("./gravity_math.spec")
 
 type TestCase = {
 	name: string,
 	fn: () -> (),
 }
 
-local tests: { TestCase } = {
-	{
-		name = "Hello.greet formats greeting",
-		fn = function()
-			local actual = Hello.greet("World")
-			assert(actual == "Hello, World!", `Expected "Hello, World!", got "{actual}"`)
-		end,
-	},
+local suites: { { suiteName: string, cases: { TestCase } } } = {
+	{ suiteName = "GravityMath & Rng", cases = gravitySpecs },
 }
 
 local passed = 0
 local failed = 0
 
-for _, test in tests do
-	local ok, err = pcall(test.fn)
-	if ok then
-		passed += 1
-		print(`[PASS] {test.name}`)
-	else
-		failed += 1
-		print(`[FAIL] {test.name}: {err}`)
+for _, suite in suites do
+	print(`=== {suite.suiteName} ===`)
+	for _, test in suite.cases do
+		local ok, err = pcall(test.fn)
+		if ok then
+			passed += 1
+			print(`  [PASS] {test.name}`)
+		else
+			failed += 1
+			print(`  [FAIL] {test.name}: {err}`)
+		end
 	end
 end
 
