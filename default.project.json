@@ -1,7 +1,20 @@
 {
-  "name": "roblox-game-test",
+  "name": "MONKEYLANDER",
   "tree": {
     "$className": "DataModel",
+    "Workspace": {
+      "$properties": {
+        "Gravity": 155.0
+      }
+    },
+    "Lighting": {
+      "$properties": {
+        "Brightness": 2.2,
+        "ClockTime": 16.5,
+        "GeographicLatitude": 32.0,
+        "GlobalShadows": true
+      }
+    },
     "ReplicatedStorage": {
       "Shared": {
         "$path": "src/shared"
@@ -13,6 +26,10 @@
       }
     },
     "StarterPlayer": {
+      "$properties": {
+        "CameraMaxZoomDistance": 32.0,
+        "CameraMinZoomDistance": 6.0
+      },
       "StarterPlayerScripts": {
         "Client": {
           "$path": "src/client"
