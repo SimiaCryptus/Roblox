@@ -74,6 +74,7 @@ local pendingInput: PlayerInput = {
 	jumpPressed = false,
 	dropHeld = false,
 	interactPressed = false,
+	firePressed = false,
 	orbitDirectionPreference = nil,
 }
 
@@ -96,6 +97,9 @@ RunService:BindToRenderStep(
 			pendingInput.interactPressed = true
 			pendingInput.orbitDirectionPreference = sampled.orbitDirectionPreference
 		end
+		if sampled.firePressed then
+			pendingInput.firePressed = true
+		end
 
 		accumulator += clampedFrameDt
 		local frameEvents: { SimEvent } = {}
@@ -110,6 +114,7 @@ RunService:BindToRenderStep(
 			-- Reset one-shot edge triggers after first fixed step consumes them
 			pendingInput.jumpPressed = false
 			pendingInput.interactPressed = false
+			pendingInput.firePressed = false
 			pendingInput.orbitDirectionPreference = nil
 
 			accumulator -= FIXED_DT

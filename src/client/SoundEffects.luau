@@ -54,10 +54,20 @@ function SoundEffects.new(): SoundInstance
 		for _, ev in events do
 			if ev.kind == "Jump" then
 				playSafe(sJump, 1.15)
+			elseif ev.kind == "MultiJump" then
+				playSafe(sJump, 1.52)
 			elseif ev.kind == "CoinCollected" then
 				playSafe(sCoin, 1.48)
+			elseif ev.kind == "PowerupCollected" then
+				playSafe(sLandmark, 1.65)
+			elseif ev.kind == "PowerupDropped" then
+				playSafe(sCoin, 1.18)
+			elseif ev.kind == "FireballThrown" then
+				playSafe(sBump, 1.75)
 			elseif ev.kind == "BlockBumped" then
 				playSafe(sBump, 0.95)
+			elseif ev.kind == "BlockBroken" then
+				playSafe(sStomp, 0.85)
 			elseif ev.kind == "EnemyStomped" or ev.kind == "ShellKicked" then
 				playSafe(sStomp, 1.45)
 			elseif ev.kind == "FlagTransitionStarted" then

@@ -64,41 +64,39 @@ local function setupLeaderstats(player: Player)
 	landmarksVal.Parent = stats
 end
 
-local function hideAndParkCharacter(character: Model)
-	local function parkInstance(inst: Instance)
+local function configureAvatarForSlicePlay(character: Model)
+	local function prepareInstance(inst: Instance)
 		if inst:IsA("BasePart") then
-			inst.Anchored = true
 			inst.CanCollide = false
 			inst.CanTouch = false
 			inst.CanQuery = false
-			inst.CastShadow = false
-			inst.Transparency = 1
-			inst.CFrame = CFrame.new(0, 5000, 0)
-		elseif inst:IsA("Decal") or inst:IsA("Texture") then
-			inst.Transparency = 1
+			if inst.Name == "HumanoidRootPart" then
+				inst.Anchored = true
+			end
 		elseif inst:IsA("ForceField") then
 			inst.Visible = false
 		elseif inst:IsA("Humanoid") then
 			inst.EvaluateStateMachine = false
-			inst.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+			inst.AutoRotate = false
+			inst.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.Viewer
 			inst.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
 		end
 	end
 
 	for _, desc in character:GetDescendants() do
-		parkInstance(desc)
+		prepareInstance(desc)
 	end
-	character.DescendantAdded:Connect(parkInstance)
+	character.DescendantAdded:Connect(prepareInstance)
 end
 
 local function bootstrapPlayer(player: Player)
 	setupLeaderstats(player)
 
-	-- Roblox only clones StarterPlayerScripts into PlayerScripts upon the first LoadCharacter().
-	-- Spawn once and immediately park/hide the default avatar well above FallenPartsDestroyHeight.
+	-- Load each player's default Roblox avatar and disable 3D Humanoid physics/collisions
+	-- so our pure-Luau 2D slice simulation drives their real avatar cleanly.
 	player.CharacterAdded:Connect(function(character: Model)
 		task.defer(function()
-			hideAndParkCharacter(character)
+			configureAvatarForSlicePlay(character)
 		end)
 	end)
 

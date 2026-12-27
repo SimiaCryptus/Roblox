@@ -10,6 +10,8 @@ type CoinMarker = Types.CoinMarker
 type EnemyArchetype = Types.EnemyArchetype
 type EnemySpawnSpec = Types.EnemySpawnSpec
 type IntersectionSpec = Types.IntersectionSpec
+type PowerupKind = Types.PowerupKind
+type PowerupMarker = Types.PowerupMarker
 type SliceId = Types.SliceId
 type SpanArchetype = Types.SpanArchetype
 type SpanData = Types.SpanData
@@ -19,6 +21,15 @@ local SliceGenerator = {}
 
 local SALT_SPAN = SeedHash.stringSalt("slice_span_gen")
 local SALT_ENEMY = SeedHash.stringSalt("slice_enemy_gen")
+local SALT_POWERUP = SeedHash.stringSalt("slice_powerup_gen")
+
+local ALL_POWERUPS: { PowerupKind } = {
+	"Fireball",
+	"BigSize",
+	"Invincible",
+	"MultiJump",
+	"SuperSpeed",
+}
 
 local NORMAL_ARCHETYPES: { SpanArchetype } = {
 	"Flat",
@@ -131,6 +142,7 @@ function SliceGenerator.generateSpan(
 
 	local tiles: { [number]: { [number]: TileKind } } = {}
 	local coins: { CoinMarker } = {}
+	local powerups: { PowerupMarker } = {}
 	local enemySpawns: { EnemySpawnSpec } = {}
 
 	local padHalf = Config.FLAG_PAD_HALF_WIDTH
@@ -325,6 +337,7 @@ function SliceGenerator.generateSpan(
 				isBarrier = isBarrier,
 				tiles = tiles,
 				coins = coins,
+				powerups = powerups,
 				enemySpawns = enemySpawns,
 				leftFlag = leftSpec,
 				rightFlag = rightSpec,
@@ -400,6 +413,42 @@ function SliceGenerator.generateSpan(
 		end
 	end
 
+	-- 5. Populate Powerup pickups:
+	-- First levels directly adjacent to Origin Hub planes (|sliceLattice| == 1 OR entrance spans -1/0)
+	-- have ABUNDANT powerups (2-3 per span) showcasing all 5 powerups!
+	if not isOriginHub and not isBarrier then
+		local powerRng =
+			SeedHash.createStream(worldSeed, SALT_POWERUP, axisCode, sliceId.index, spanIndex)
+		local isFirstAdjacentLevel = (math.abs(sliceLattice) == 1)
+			or (spanIndex == 0 or spanIndex == -1)
+		local desiredCount = if isFirstAdjacentLevel
+			then powerRng:nextInt(2, 3)
+			elseif powerRng:nextChance(0.45) then 1
+			else 0
+
+		local slotOffsets = {
+			innerStart + 3,
+			math.floor((innerStart + innerEnd) * 0.5),
+			innerEnd - 3,
+		}
+		for idx = 1, desiredCount do
+			local col = slotOffsets[idx] or math.floor((innerStart + innerEnd) * 0.5)
+			local gy = floorYByS[col]
+			if gy ~= nil then
+				local kindIndex = (
+					(math.abs(spanIndex * 3 + sliceLattice * 2 + idx) + powerRng:nextInt(0, 4))
+					% #ALL_POWERUPS
+				) + 1
+				table.insert(powerups, {
+					id = `{sliceId.axis}:{sliceId.index}:{spanIndex}:pw:{idx}`,
+					kind = ALL_POWERUPS[kindIndex],
+					s = col,
+					y = gy + 1.8,
+				})
+			end
+		end
+	end
+
 	local leftFlag = if leftSpec ~= nil and leftSpec.exists then leftSpec else nil
 	local rightFlag = if rightSpec ~= nil and rightSpec.exists then rightSpec else nil
 
@@ -415,6 +464,7 @@ function SliceGenerator.generateSpan(
 		isBarrier = isBarrier,
 		tiles = tiles,
 		coins = coins,
+		powerups = powerups,
 		enemySpawns = enemySpawns,
 		leftFlag = leftFlag,
 		rightFlag = rightFlag,

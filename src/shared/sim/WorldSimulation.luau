@@ -7,15 +7,19 @@ local EnemyAI = require("./EnemyAI")
 local IntersectionRules = require("../world/IntersectionRules")
 local NavigationGraph = require("../world/NavigationGraph")
 local PlatformerPhysics = require("../physics/PlatformerPhysics")
+local SeedHash = require("../math/SeedHash")
 local SliceGenerator = require("../world/SliceGenerator")
 local Types = require("../Types")
 
 type EmergenceTelegraph = Types.EmergenceTelegraph
 type EnemyArchetype = Types.EnemyArchetype
 type EntityState = Types.EntityState
+type FireballProjectile = Types.FireballProjectile
 type IntersectionSpec = Types.IntersectionSpec
 type PlayerInput = Types.PlayerInput
 type PlayerState = Types.PlayerState
+type PowerupDrop = Types.PowerupDrop
+type PowerupKind = Types.PowerupKind
 type SimEvent = Types.SimEvent
 type SliceId = Types.SliceId
 type SpanData = Types.SpanData
@@ -43,12 +47,26 @@ export type WorldSim = {
 	spans: { [string]: SpanData },
 	tileOverrides: { [string]: TileKind },
 	collectedCoins: { [string]: boolean },
+	collectedPowerups: { [string]: boolean },
 	activeSpawnKeys: { [string]: boolean },
 	defeatedSpawnKeys: { [string]: boolean },
 	entities: { EntityState },
+	powerupDrops: { PowerupDrop },
+	fireballs: { FireballProjectile },
 	telegraphs: { EmergenceTelegraph },
 	nextEntityId: number,
 	nextTelegraphId: number,
+	nextDropId: number,
+	nextFireballId: number,
+
+	applyPowerup: (self: WorldSim, kind: PowerupKind) -> (),
+	spawnPowerupDrop: (
+		self: WorldSim,
+		sliceId: SliceId,
+		s: number,
+		y: number,
+		kind: PowerupKind?
+	) -> PowerupDrop,
 
 	getSpan: (self: WorldSim, sliceId: SliceId, spanIndex: number) -> SpanData,
 	getTile: (self: WorldSim, sliceId: SliceId, colS: number, rowY: number) -> TileKind,
@@ -85,6 +103,23 @@ export type WorldSim = {
 }
 
 local WorldSimulation = {}
+
+local SALT_DROP = SeedHash.stringSalt("powerup_drop_roll")
+
+local ALL_POWERUPS: { PowerupKind } = {
+	"Fireball",
+	"BigSize",
+	"Invincible",
+	"MultiJump",
+	"SuperSpeed",
+}
+
+local function isInterdimensionalArchetype(archetype: EnemyArchetype): boolean
+	return archetype == "DimensionalKoopa"
+		or archetype == "Hunter"
+		or archetype == "Wanderer"
+		or archetype == "Guardian"
+end
 
 local function tileOverrideKey(sliceId: SliceId, colS: number, rowY: number): string
 	return `{sliceId.axis}:{sliceId.index}:{colS}:{rowY}`
@@ -136,6 +171,14 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 		lastSafeGroundY = originSpec.groundY,
 		visitedIntersections = initialVisited,
 		reachedLandmarks = {},
+		powerups = {
+			isBig = false,
+			fireballTimer = 0,
+			fireCooldownTimer = 0,
+			invincibleTimer = 0,
+			multiJumpTimer = 0,
+			superSpeedTimer = 0,
+		},
 	}
 
 	local transition: TransitionState = {
@@ -163,13 +206,71 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 		spans = {},
 		tileOverrides = {},
 		collectedCoins = {},
+		collectedPowerups = {},
 		activeSpawnKeys = {},
 		defeatedSpawnKeys = {},
 		entities = {},
+		powerupDrops = {},
+		fireballs = {},
 		telegraphs = {},
 		nextEntityId = 0,
 		nextTelegraphId = 0,
+		nextDropId = 0,
+		nextFireballId = 0,
 	} :: any
+
+	function sim.applyPowerup(self: WorldSim, kind: PowerupKind)
+		local p = self.player
+		local pw = p.powerups
+		if kind == "BigSize" then
+			pw.isBig = true
+			p.width = Config.PLAYER_BIG_WIDTH
+			p.height = Config.PLAYER_BIG_HEIGHT
+		elseif kind == "Fireball" then
+			pw.fireballTimer = math.max(pw.fireballTimer, Config.POWERUP_FIREBALL_DURATION)
+		elseif kind == "Invincible" then
+			pw.invincibleTimer = math.max(pw.invincibleTimer, Config.POWERUP_INVINCIBLE_DURATION)
+		elseif kind == "MultiJump" then
+			pw.multiJumpTimer = math.max(pw.multiJumpTimer, Config.POWERUP_MULTIJUMP_DURATION)
+		elseif kind == "SuperSpeed" then
+			pw.superSpeedTimer = math.max(pw.superSpeedTimer, Config.POWERUP_SUPERSPEED_DURATION)
+		end
+		p.score += 150
+	end
+
+	function sim.spawnPowerupDrop(
+		self: WorldSim,
+		sliceId: SliceId,
+		s: number,
+		y: number,
+		kind: PowerupKind?
+	): PowerupDrop
+		self.nextDropId += 1
+		local chosenKind = kind
+		if chosenKind == nil then
+			local idx = SeedHash.intRange(
+				self.worldSeed,
+				SALT_DROP,
+				1,
+				#ALL_POWERUPS,
+				self.nextDropId,
+				math.floor(s),
+				self.tickCount
+			)
+			chosenKind = ALL_POWERUPS[idx]
+		end
+		local drop: PowerupDrop = {
+			id = self.nextDropId,
+			kind = chosenKind :: PowerupKind,
+			sliceId = { axis = sliceId.axis, index = sliceId.index },
+			s = s,
+			y = y,
+			vy = 9.5,
+			lifetime = Config.POWERUP_DROP_LIFETIME,
+		}
+		table.insert(self.powerupDrops, drop)
+		return drop
+	end
 
 	local function countSliceAndHunters(
 		entities: { EntityState },
@@ -543,6 +644,9 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 			p.onGround = true
 			p.health = p.maxHealth
 			p.invulnTimer = Config.POST_HIT_INVULN_TIME
+			p.powerups.isBig = false
+			p.width = Config.PLAYER_WIDTH
+			p.height = Config.PLAYER_HEIGHT
 			emit({
 				kind = "PlayerRespawned",
 				sliceId = p.sliceId,
@@ -553,7 +657,24 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 		end
 
 		local function damagePlayer(reason: string)
-			if p.invulnTimer > 0 then
+			if p.invulnTimer > 0 or p.powerups.invincibleTimer > 0 then
+				return
+			end
+			if p.powerups.isBig then
+				-- Big-Size absorbs 1 hit and shrinks safely back to normal
+				p.powerups.isBig = false
+				p.width = Config.PLAYER_WIDTH
+				p.height = Config.PLAYER_HEIGHT
+				p.invulnTimer = Config.POST_HIT_INVULN_TIME
+				p.vy = 10.0
+				p.onGround = false
+				emit({
+					kind = "PlayerDamaged",
+					sliceId = p.sliceId,
+					s = p.s,
+					y = p.y,
+					detail = `shrunk:{reason}`,
+				})
 				return
 			end
 			p.health -= 1
@@ -572,6 +693,24 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 			end
 		end
 
+		-- Tick player powerup timers
+		local pw = p.powerups
+		if pw.fireballTimer > 0 then
+			pw.fireballTimer = math.max(0, pw.fireballTimer - dt)
+		end
+		if pw.fireCooldownTimer > 0 then
+			pw.fireCooldownTimer = math.max(0, pw.fireCooldownTimer - dt)
+		end
+		if pw.invincibleTimer > 0 then
+			pw.invincibleTimer = math.max(0, pw.invincibleTimer - dt)
+		end
+		if pw.multiJumpTimer > 0 then
+			pw.multiJumpTimer = math.max(0, pw.multiJumpTimer - dt)
+		end
+		if pw.superSpeedTimer > 0 then
+			pw.superSpeedTimer = math.max(0, pw.superSpeedTimer - dt)
+		end
+
 		-- 1. Step Player OR 5-Beat Flag Transition Timeline
 		if p.mode == "Play2D" then
 			local activeSlice = p.sliceId
@@ -586,12 +725,43 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 
 			if outcome.jumped then
 				emit({
-					kind = "Jump",
+					kind = if outcome.usedMultiJump then "MultiJump" else "Jump",
 					sliceId = p.sliceId,
 					s = p.s,
 					y = p.y,
 					detail = nil,
 				})
+			end
+
+			-- Fireball throwing when Fireball powerup is active
+			if input.firePressed and pw.fireballTimer > 0 and pw.fireCooldownTimer <= 0 then
+				local activeCount = 0
+				for _, fb in self.fireballs do
+					if fb.alive then
+						activeCount += 1
+					end
+				end
+				if activeCount < Config.MAX_ACTIVE_FIREBALLS then
+					pw.fireCooldownTimer = Config.FIREBALL_COOLDOWN
+					self.nextFireballId += 1
+					table.insert(self.fireballs, {
+						id = self.nextFireballId,
+						sliceId = { axis = p.sliceId.axis, index = p.sliceId.index },
+						s = p.s + p.facingDir * (p.width * 0.5 + 0.35),
+						y = p.y + p.height * 0.55,
+						vs = p.facingDir * Config.FIREBALL_SPEED,
+						vy = -2.5,
+						lifetime = Config.FIREBALL_LIFETIME,
+						alive = true,
+					})
+					emit({
+						kind = "FireballThrown",
+						sliceId = p.sliceId,
+						s = p.s,
+						y = p.y + p.height * 0.55,
+						detail = nil,
+					})
+				end
 			end
 
 			for _, bumped in outcome.bumpedBlocks do
@@ -606,18 +776,55 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 						y = bumped.rowY,
 						detail = "Question",
 					})
+					-- Adventure Question blocks frequently pop out a random PowerupDrop!
+					if not Coordinates.isOriginHubSlice(p.sliceId) then
+						local popRoll = SeedHash.unitFloat(
+							self.worldSeed,
+							SALT_DROP,
+							bumped.colS,
+							bumped.rowY,
+							p.sliceId.index
+						)
+						if popRoll < 0.50 then
+							local drop = self:spawnPowerupDrop(
+								p.sliceId,
+								bumped.colS,
+								bumped.rowY + 1.25,
+								nil
+							)
+							emit({
+								kind = "PowerupDropped",
+								sliceId = p.sliceId,
+								s = drop.s,
+								y = drop.y,
+								detail = drop.kind,
+							})
+						end
+					end
 				elseif bumped.kind == "Brick" then
-					emit({
-						kind = "BlockBumped",
-						sliceId = p.sliceId,
-						s = bumped.colS,
-						y = bumped.rowY,
-						detail = "Brick",
-					})
+					if pw.isBig then
+						self:setTileOverride(p.sliceId, bumped.colS, bumped.rowY, "Empty")
+						p.score += 50
+						emit({
+							kind = "BlockBroken",
+							sliceId = p.sliceId,
+							s = bumped.colS,
+							y = bumped.rowY,
+							detail = "Brick",
+						})
+					else
+						emit({
+							kind = "BlockBumped",
+							sliceId = p.sliceId,
+							s = bumped.colS,
+							y = bumped.rowY,
+							detail = "Brick",
+						})
+					end
 				end
 			end
 
-			-- Coin pickups in nearby spans on the active slice
+			-- Coin & Static Powerup pickups in nearby spans on the active slice
 			local pBox = PlatformerPhysics.getPlayerBox(p)
 			local curSpanIdx = Coordinates.tileToSpanIndex(p.s)
 			for spanOffset = -1, 1 do
@@ -634,6 +841,21 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 								s = coin.s,
 								y = coin.y,
 								detail = coin.id,
+							})
+						end
+					end
+				end
+				for _, marker in span.powerups do
+					if not self.collectedPowerups[marker.id] then
+						if AABB.overlapsPointRadius(pBox, marker.s, marker.y, 0.72) then
+							self.collectedPowerups[marker.id] = true
+							self:applyPowerup(marker.kind)
+							emit({
+								kind = "PowerupCollected",
+								sliceId = p.sliceId,
+								s = marker.s,
+								y = marker.y,
+								detail = marker.kind,
 							})
 						end
 					end
@@ -769,6 +991,141 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 			end,
 		}, dt)
 
+		local function rewardInterdimensionalDrop(ent: EntityState)
+			if isInterdimensionalArchetype(ent.archetype) then
+				local drop = self:spawnPowerupDrop(ent.sliceId, ent.s, ent.y + 0.65, nil)
+				emit({
+					kind = "PowerupDropped",
+					sliceId = ent.sliceId,
+					s = drop.s,
+					y = drop.y,
+					detail = drop.kind,
+				})
+			end
+		end
+
+		-- 2b. Step active bouncing Fireballs (frame-isolated to their sliceId)
+		local fbIdx = 1
+		while fbIdx <= #self.fireballs do
+			local fb = self.fireballs[fbIdx]
+			fb.lifetime -= dt
+			if not fb.alive or fb.lifetime <= 0 then
+				table.remove(self.fireballs, fbIdx)
+			else
+				fb.vy = math.max(-Config.MAX_FALL_SPEED, fb.vy - Config.GRAVITY_DOWN * dt)
+				local fbSlice = fb.sliceId
+				local step = PlatformerPhysics.stepBody(
+					fb.s,
+					fb.y,
+					fb.vs,
+					fb.vy,
+					0.45,
+					0.45,
+					dt,
+					true,
+					function(colS: number, rowY: number): TileKind
+						return self:getTile(fbSlice, colS, rowY)
+					end
+				)
+				fb.s = step.s
+				fb.y = step.y
+				if step.onGround then
+					fb.vy = Config.FIREBALL_BOUNCE_VELOCITY
+				else
+					fb.vy = step.vy
+				end
+				if step.hitWallLeft or step.hitWallRight or fb.y < Config.PIT_DEATH_Y then
+					fb.alive = false
+				end
+
+				if fb.alive then
+					local fbBox = AABB.fromFootCenter(fb.s, fb.y, 0.55, 0.55)
+					for _, ent in self.entities do
+						if
+							ent.alive
+							and ent.emergeTimer <= 0
+							and Coordinates.slicesEqual(fb.sliceId, ent.sliceId)
+						then
+							local eBox = AABB.fromFootCenter(ent.s, ent.y, ent.width, ent.height)
+							if AABB.overlaps(fbBox, eBox) then
+								fb.alive = false
+								ent.alive = false
+								p.score += 150
+								rewardInterdimensionalDrop(ent)
+								emit({
+									kind = "EnemyStomped",
+									sliceId = ent.sliceId,
+									s = ent.s,
+									y = ent.y,
+									detail = `fireball:{ent.archetype}`,
+								})
+								break
+							end
+						end
+					end
+				end
+
+				if not fb.alive then
+					table.remove(self.fireballs, fbIdx)
+				else
+					fbIdx += 1
+				end
+			end
+		end
+
+		-- 2c. Step dynamic PowerupDrops (pop gravity + player pickup)
+		local dropIdx = 1
+		local pBoxForDrops = if p.mode == "Play2D" then PlatformerPhysics.getPlayerBox(p) else nil
+		while dropIdx <= #self.powerupDrops do
+			local drop = self.powerupDrops[dropIdx]
+			drop.lifetime -= dt
+			if drop.lifetime <= 0 then
+				table.remove(self.powerupDrops, dropIdx)
+			else
+				drop.vy =
+					math.max(-Config.MAX_FALL_SPEED, drop.vy - Config.GRAVITY_DOWN * 0.65 * dt)
+				local dropSlice = drop.sliceId
+				local step = PlatformerPhysics.stepBody(
+					drop.s,
+					drop.y,
+					0,
+					drop.vy,
+					0.75,
+					0.75,
+					dt,
+					true,
+					function(colS: number, rowY: number): TileKind
+						return self:getTile(dropSlice, colS, rowY)
+					end
+				)
+				drop.y = step.y
+				drop.vy = step.vy
+
+				local collected = false
+				if
+					pBoxForDrops ~= nil
+					and Coordinates.slicesEqual(p.sliceId, drop.sliceId)
+					and AABB.overlapsPointRadius(pBoxForDrops, drop.s, drop.y + 0.4, 0.78)
+				then
+					collected = true
+					self:applyPowerup(drop.kind)
+					emit({
+						kind = "PowerupCollected",
+						sliceId = drop.sliceId,
+						s = drop.s,
+						y = drop.y,
+						detail = drop.kind,
+					})
+				end
+
+				if collected or drop.y < Config.PIT_DEATH_Y then
+					table.remove(self.powerupDrops, dropIdx)
+				else
+					dropIdx += 1
+				end
+			end
+		end
+
 		-- 3. Resolve Player vs Same-Slice Entities (strictly frame-isolated!)
 		if p.mode == "Play2D" then
 			local pBox = PlatformerPhysics.getPlayerBox(p)
@@ -780,69 +1137,88 @@ function WorldSimulation.new(worldSeed: number?): WorldSim
 				then
 					local eBox = AABB.fromFootCenter(ent.s, ent.y, ent.width, ent.height)
 					if AABB.overlaps(pBox, eBox) then
-						local isStomp = p.vy <= 0 and p.y >= (ent.y + ent.height * 0.42)
-						if isStomp then
-							p.vy = Config.STOMP_BOUNCE_VELOCITY
-							p.onGround = false
+						if p.powerups.invincibleTimer > 0 then
+							-- Starman Invincible instantly launches/defeats any enemy on touch!
+							ent.alive = false
 							p.stompCombo += 1
-							p.score += 100 * p.stompCombo
+							p.score += 200 * p.stompCombo
+							rewardInterdimensionalDrop(ent)
+							emit({
+								kind = "EnemyStomped",
+								sliceId = ent.sliceId,
+								s = ent.s,
+								y = ent.y,
+								detail = `invincible:{ent.archetype}`,
+							})
+						else
+							local isStomp = p.vy <= 0 and p.y >= (ent.y + ent.height * 0.42)
+							if isStomp then
+								p.vy = Config.STOMP_BOUNCE_VELOCITY
+								p.onGround = false
+								p.stompCombo += 1
+								p.score += 100 * p.stompCombo
 
-							if
-								ent.archetype == "LocalKoopa"
-								or ent.archetype == "DimensionalKoopa"
-							then
-								ent.archetype = "Shell"
-								ent.height = 0.68
-								ent.shellMoving = false
-								ent.vs = 0
-								emit({
-									kind = "EnemyStomped",
-									sliceId = ent.sliceId,
-									s = ent.s,
-									y = ent.y,
-									detail = "koopa_to_shell",
-								})
-							elseif ent.archetype == "Shell" then
-								if ent.shellMoving then
+								if
+									ent.archetype == "LocalKoopa"
+									or ent.archetype == "DimensionalKoopa"
+								then
+									if ent.archetype == "DimensionalKoopa" then
+										rewardInterdimensionalDrop(ent)
+									end
+									ent.archetype = "Shell"
+									ent.height = 0.68
 									ent.shellMoving = false
 									ent.vs = 0
+									emit({
+										kind = "EnemyStomped",
+										sliceId = ent.sliceId,
+										s = ent.s,
+										y = ent.y,
+										detail = "koopa_to_shell",
+									})
+								elseif ent.archetype == "Shell" then
+									if ent.shellMoving then
+										ent.shellMoving = false
+										ent.vs = 0
+									else
+										ent.shellMoving = true
+										ent.dir = if p.s <= ent.s then 1 else -1
+										ent.shellSafeTimer = 0.18
+									end
+									emit({
+										kind = "ShellKicked",
+										sliceId = ent.sliceId,
+										s = ent.s,
+										y = ent.y,
+										detail = nil,
+									})
 								else
+									ent.alive = false
+									rewardInterdimensionalDrop(ent)
+									emit({
+										kind = "EnemyStomped",
+										sliceId = ent.sliceId,
+										s = ent.s,
+										y = ent.y,
+										detail = ent.archetype,
+									})
+								end
+							else
+								if ent.archetype == "Shell" and not ent.shellMoving then
 									ent.shellMoving = true
 									ent.dir = if p.s <= ent.s then 1 else -1
 									ent.shellSafeTimer = 0.18
+									p.score += 50
+									emit({
+										kind = "ShellKicked",
+										sliceId = ent.sliceId,
+										s = ent.s,
+										y = ent.y,
+										detail = nil,
+									})
+								elseif ent.shellSafeTimer <= 0 then
+									damagePlayer(ent.archetype)
 								end
-								emit({
-									kind = "ShellKicked",
-									sliceId = ent.sliceId,
-									s = ent.s,
-									y = ent.y,
-									detail = nil,
-								})
-							else
-								ent.alive = false
-								emit({
-									kind = "EnemyStomped",
-									sliceId = ent.sliceId,
-									s = ent.s,
-									y = ent.y,
-									detail = ent.archetype,
-								})
-							end
-						else
-							if ent.archetype == "Shell" and not ent.shellMoving then
-								ent.shellMoving = true
-								ent.dir = if p.s <= ent.s then 1 else -1
-								ent.shellSafeTimer = 0.18
-								p.score += 50
-								emit({
-									kind = "ShellKicked",
-									sliceId = ent.sliceId,
-									s = ent.s,
-									y = ent.y,
-									detail = nil,
-								})
-							elseif ent.shellSafeTimer <= 0 then
-								damagePlayer(ent.archetype)
 							end
 						end
 					end

@@ -43,6 +43,14 @@ local function makeTestPlayer(s: number, y: number): PlayerState
 		lastSafeGroundY = 3,
 		visitedIntersections = {},
 		reachedLandmarks = {},
+		powerups = {
+			isBig = false,
+			fireballTimer = 0,
+			fireCooldownTimer = 0,
+			invincibleTimer = 0,
+			multiJumpTimer = 0,
+			superSpeedTimer = 0,
+		},
 	}
 end
 

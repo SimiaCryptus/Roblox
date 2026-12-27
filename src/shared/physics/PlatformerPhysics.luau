@@ -248,6 +248,7 @@ end
 
 export type PlayerStepOutcome = {
 	jumped: boolean,
+	usedMultiJump: boolean,
 	hitHazard: boolean,
 	fellInPit: boolean,
 	bumpedBlocks: { BumpedBlock },
@@ -291,25 +292,41 @@ function PlatformerPhysics.stepPlayer(
 		player.facingDir = if moveDirS > 0 then 1 else -1
 	end
 
-	local targetSpeed = moveDirS * Config.MAX_RUN_SPEED
+	-- Speed & jump modifiers from active powerups (SuperSpeed & Invincible)
+	local speedMult = 1.0
+	local accelMult = 1.0
+	local jumpMult = 1.0
+	if player.powerups.superSpeedTimer > 0 then
+		speedMult *= Config.SUPERSPEED_MULTIPLIER
+		accelMult *= 1.6
+		jumpMult *= 1.12
+	end
+	if player.powerups.invincibleTimer > 0 then
+		speedMult *= Config.INVINCIBLE_SPEED_MULTIPLIER
+		accelMult *= 1.2
+	end
+
+	local targetSpeed = moveDirS * (Config.MAX_RUN_SPEED * speedMult)
 	if player.onGround then
 		if math.abs(moveDirS) < 0.01 then
 			player.vs = moveToward(player.vs, 0, Config.MOVE_DECEL_GROUND * dt)
 		elseif (player.vs * targetSpeed) < 0 then
-			player.vs = moveToward(player.vs, targetSpeed, Config.MOVE_SKID_ACCEL * dt)
+			player.vs = moveToward(player.vs, targetSpeed, Config.MOVE_SKID_ACCEL * accelMult * dt)
 		else
-			player.vs = moveToward(player.vs, targetSpeed, Config.MOVE_ACCEL_GROUND * dt)
+			player.vs =
+				moveToward(player.vs, targetSpeed, Config.MOVE_ACCEL_GROUND * accelMult * dt)
 		end
 	else
 		if math.abs(moveDirS) < 0.01 then
 			player.vs = moveToward(player.vs, 0, Config.MOVE_DECEL_AIR * dt)
 		else
-			player.vs = moveToward(player.vs, targetSpeed, Config.MOVE_ACCEL_AIR * dt)
+			player.vs = moveToward(player.vs, targetSpeed, Config.MOVE_ACCEL_AIR * accelMult * dt)
 		end
 	end
 
 	-- Probe if standing exclusively on a OneWay platform for Down+Jump drop-through
 	local jumped = false
+	local usedMultiJump = false
 	if input.dropHeld and input.jumpPressed and player.onGround then
 		local col = math.floor(player.s + 0.5)
 		local rowBelow = math.floor(player.y - 0.1)
@@ -321,13 +338,18 @@ function PlatformerPhysics.stepPlayer(
 		end
 	end
 
-	-- Coyote + Jump-Buffered Jump
+	-- Coyote + Jump-Buffered Jump, OR Unlimited Mid-Air Multi-Jump when MultiJump powerup is active!
 	if player.jumpBufferTimer > 0 and player.coyoteTimer > 0 then
-		player.vy = Config.JUMP_VELOCITY
+		player.vy = Config.JUMP_VELOCITY * jumpMult
 		player.onGround = false
 		player.coyoteTimer = 0
 		player.jumpBufferTimer = 0
 		jumped = true
+	elseif input.jumpPressed and not player.onGround and player.powerups.multiJumpTimer > 0 then
+		player.vy = Config.JUMP_VELOCITY * 0.92 * jumpMult
+		player.jumpBufferTimer = 0
+		jumped = true
+		usedMultiJump = true
 	end
 
 	-- Variable-height gravity (faster descent & early jump-release cut)
@@ -365,6 +387,7 @@ function PlatformerPhysics.stepPlayer(
 
 	return {
 		jumped = jumped,
+		usedMultiJump = usedMultiJump,
 		hitHazard = step.hitHazard,
 		fellInPit = player.y < Config.PIT_DEATH_Y,
 		bumpedBlocks = step.bumpedBlocks,

@@ -29,6 +29,36 @@ export type CoinMarker = {
 	y: number,
 }
 
+export type PowerupKind = "Fireball" | "BigSize" | "Invincible" | "MultiJump" | "SuperSpeed"
+
+export type PowerupMarker = {
+	id: string,
+	kind: PowerupKind,
+	s: number,
+	y: number,
+}
+
+export type PowerupDrop = {
+	id: number,
+	kind: PowerupKind,
+	sliceId: SliceId,
+	s: number,
+	y: number,
+	vy: number,
+	lifetime: number,
+}
+
+export type FireballProjectile = {
+	id: number,
+	sliceId: SliceId,
+	s: number,
+	y: number,
+	vs: number,
+	vy: number,
+	lifetime: number,
+	alive: boolean,
+}
+
 export type EnemyArchetype =
 	"Goomba"
 	| "LocalKoopa"
@@ -79,6 +109,7 @@ export type SpanData = {
 	isBarrier: boolean,
 	tiles: { [number]: { [number]: TileKind } },
 	coins: { CoinMarker },
+	powerups: { PowerupMarker },
 	enemySpawns: { EnemySpawnSpec },
 	leftFlag: IntersectionSpec?,
 	rightFlag: IntersectionSpec?,
@@ -107,7 +138,17 @@ export type PlayerInput = {
 	jumpPressed: boolean,
 	dropHeld: boolean,
 	interactPressed: boolean,
+	firePressed: boolean?,
 	orbitDirectionPreference: number?, -- Optional +1 or -1 override
+}
+
+export type PlayerPowerups = {
+	isBig: boolean,
+	fireballTimer: number,
+	fireCooldownTimer: number,
+	invincibleTimer: number,
+	multiJumpTimer: number,
+	superSpeedTimer: number,
 }
 
 export type PlayerState = {
@@ -138,6 +179,7 @@ export type PlayerState = {
 	lastSafeGroundY: number,
 	visitedIntersections: { [string]: boolean },
 	reachedLandmarks: { [string]: boolean },
+	powerups: PlayerPowerups,
 }
 
 export type LatticeCoord = {
@@ -190,8 +232,13 @@ export type EntityState = {
 
 export type SimEventKind =
 	"Jump"
+	| "MultiJump"
 	| "CoinCollected"
 	| "BlockBumped"
+	| "BlockBroken"
+	| "PowerupCollected"
+	| "PowerupDropped"
+	| "FireballThrown"
 	| "EnemyStomped"
 	| "ShellKicked"
 	| "PlayerDamaged"

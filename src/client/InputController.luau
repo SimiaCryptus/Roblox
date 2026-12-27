@@ -19,6 +19,7 @@ function InputController.new(): InputInstance
 	local keysDown: { [Enum.KeyCode]: boolean } = {}
 	local jumpQueued = false
 	local interactQueued = false
+	local fireQueued = false
 	local orbitPreferenceQueued: number? = nil
 
 	-- Touch state for mobile / tablet playtesting
@@ -51,6 +52,14 @@ function InputController.new(): InputInstance
 			elseif code == Enum.KeyCode.Q or code == Enum.KeyCode.ButtonX then
 				interactQueued = true
 				orbitPreferenceQueued = -1
+			elseif
+				code == Enum.KeyCode.F
+				or code == Enum.KeyCode.LeftShift
+				or code == Enum.KeyCode.RightShift
+				or code == Enum.KeyCode.ButtonB
+				or input.UserInputType == Enum.UserInputType.MouseButton1
+			then
+				fireQueued = true
 			end
 		end)
 	)
@@ -198,11 +207,13 @@ function InputController.new(): InputInstance
 			jumpPressed = jumpQueued,
 			dropHeld = dropHeld,
 			interactPressed = interactQueued,
+			firePressed = fireQueued,
 			orbitDirectionPreference = orbitPreferenceQueued,
 		}
 
 		jumpQueued = false
 		interactQueued = false
+		fireQueued = false
 		orbitPreferenceQueued = nil
 
 		return sampled

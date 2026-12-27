@@ -6,6 +6,7 @@ local coordinatesTests = require("./coordinates_test")
 local enemyGraphTests = require("./enemy_graph_test")
 local generationTests = require("./generation_test")
 local physicsTests = require("./physics_test")
+local powerupsTests = require("./powerups_test")
 
 type TestCase = {
 	name: string,
@@ -26,6 +27,7 @@ local suites: { { TestCase } } = {
 	generationTests,
 	physicsTests,
 	enemyGraphTests,
+	powerupsTests,
 }
 
 local passed = 0

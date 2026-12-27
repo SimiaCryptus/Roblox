@@ -116,6 +116,23 @@ function HudController.new(): HudInstance
 	hubPointerBadge.Parent = statusCard
 	addCorner(hubPointerBadge, 7)
 
+	-- Active Powerups Pill Strip directly below StatusCard
+	local powerupBar = Instance.new("TextLabel")
+	powerupBar.Name = "PowerupBar"
+	powerupBar.Position = UDim2.fromOffset(20, 200)
+	powerupBar.Size = UDim2.fromOffset(324, 30)
+	powerupBar.BackgroundColor3 = Color3.fromRGB(22, 26, 42)
+	powerupBar.BackgroundTransparency = 0.16
+	powerupBar.BorderSizePixel = 0
+	powerupBar.Font = Enum.Font.GothamBold
+	powerupBar.TextSize = 12
+	powerupBar.TextColor3 = Color3.fromRGB(255, 234, 152)
+	powerupBar.Text = ""
+	powerupBar.Visible = false
+	powerupBar.Parent = gui
+	addCorner(powerupBar, 8)
+	addStroke(powerupBar, Color3.fromRGB(255, 198, 72), 1.4)
+
 	-- 2. Top-Right 5x5 Topological Lattice Minimap
 	local mapCard = Instance.new("Frame")
 	mapCard.Name = "LatticeMap"
@@ -270,6 +287,35 @@ function HudController.new(): HudInstance
 				toastTitleText = `★ {ev.detail or "LANDMARK"} REACHED!`
 				toastSubText = "TOPOLOGICAL BEACON SYNCHRONIZED (+500 SCORE)"
 				toastColor = Color3.fromRGB(98, 246, 255)
+			elseif ev.kind == "PowerupCollected" then
+				toastTimer = 2.4
+				local detail = ev.detail or "Powerup"
+				if detail == "Fireball" then
+					toastTitleText = "🔥 FIREBALLS ACTIVE!"
+					toastSubText = "PRESS [F / SHIFT / CLICK] TO THROW BOUNCING FIREBALLS"
+					toastColor = Color3.fromRGB(255, 138, 64)
+				elseif detail == "BigSize" then
+					toastTitleText = "🍄 BIG SIZE ACTIVE!"
+					toastSubText = "SMASH BRICKS FROM BELOW & ABSORB 1 EXTRA HIT"
+					toastColor = Color3.fromRGB(255, 108, 108)
+				elseif detail == "Invincible" then
+					toastTitleText = "★ STAR INVINCIBILITY!"
+					toastSubText = "DASH STRAIGHT THROUGH ENEMIES FOR COMBO POINTS"
+					toastColor = Color3.fromRGB(255, 238, 92)
+				elseif detail == "MultiJump" then
+					toastTitleText = "🪽 UNLIMITED MULTI-JUMP!"
+					toastSubText = "PRESS [SPACE] REPEATEDLY IN MID-AIR TO FLY"
+					toastColor = Color3.fromRGB(110, 244, 255)
+				elseif detail == "SuperSpeed" then
+					toastTitleText = "⚡ SUPER SPEED ACTIVE!"
+					toastSubText = "TURBO SPRINT & BOOSTED JUMP MOMENTUM"
+					toastColor = Color3.fromRGB(255, 242, 102)
+				end
+			elseif ev.kind == "PowerupDropped" then
+				toastTimer = 1.6
+				toastTitleText = "✦ POWERUP DROPPED!"
+				toastSubText = `INTERDIMENSIONAL REWARD: {string.upper(ev.detail or "BONUS")}`
+				toastColor = Color3.fromRGB(142, 248, 255)
 			elseif
 				ev.kind == "EnemyEmerging" and Coordinates.slicesEqual(ev.sliceId, p.sliceId)
 			then
@@ -346,6 +392,34 @@ function HudController.new(): HudInstance
 		end
 		statsRow.Text =
 			string.format("%s   ● %02d   ★ %d   %06d", hearts, p.coins, landmarkCount, p.score)
+
+		-- Update Active Powerups Strip
+		local pw = p.powerups
+		local activeTags: { string } = {}
+		if pw.isBig then
+			table.insert(activeTags, "🍄 BIG")
+		end
+		if pw.fireballTimer > 0 then
+			table.insert(
+				activeTags,
+				string.format("🔥 FIRE %ds [F]", math.ceil(pw.fireballTimer))
+			)
+		end
+		if pw.invincibleTimer > 0 then
+			table.insert(activeTags, string.format("★ STAR %ds", math.ceil(pw.invincibleTimer)))
+		end
+		if pw.multiJumpTimer > 0 then
+			table.insert(activeTags, string.format("🪽 FLY %ds", math.ceil(pw.multiJumpTimer)))
+		end
+		if pw.superSpeedTimer > 0 then
+			table.insert(activeTags, string.format("⚡ SPD %ds", math.ceil(pw.superSpeedTimer)))
+		end
+		if #activeTags > 0 then
+			powerupBar.Visible = true
+			powerupBar.Text = table.concat(activeTags, "  ·  ")
+		else
+			powerupBar.Visible = false
+		end
 
 		-- Update Top-Right 5x5 Topological Lattice Minimap
 		local centerIx = if p.sliceId.axis == "X"
