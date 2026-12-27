@@ -2,6 +2,16 @@
 
 Lean Roblox game repository configured for Google Antigravity + Rokit + Rojo + Luau LSP + Selene + StyLua + Lune.
 
+## Game Specifications (`MONKEYLANDER`)
+
+Full design, lore, mechanics, economy, and Luau engineering specifications live in [`docs/`](./docs/):
+
+- [`docs/00-overview-and-roadmap.md`](./docs/00-overview-and-roadmap.md) — Master vision, core loop, multiplayer session structure, and phased implementation roadmap
+- [`docs/01-lore-and-worldbuilding.md`](./docs/01-lore-and-worldbuilding.md) — Canonical timeline (*The Monkey Farm*), FARMER-7 terminal UX, the 7 Kingdoms, map topology, and bosses (*The Fourth Hand*)
+- [`docs/02-gameplay-and-combat-mechanics.md`](./docs/02-gameplay-and-combat-mechanics.md) — 6-slot primate limb budget, 3D locomotion state machine, directional swordplay, and stances (Dual, Tailblade, Quad, Hex)
+- [`docs/03-essence-economy-and-progression.md`](./docs/03-essence-economy-and-progression.md) — Essence vs. Corpse Conveyor economy, aspect inheritance, Iron Merchant catalog, Peace Crisis events, and endgame branches (*Banana Wars*)
+- [`docs/04-technical-architecture.md`](./docs/04-technical-architecture.md) — Strict Luau (`--!strict`) architecture, Rojo module layout, custom 6-socket primate rig/IK, networking, DataStore schema, and Lune test matrix
+
 ## Toolchain
 
 All CLI tools are pinned in [`rokit.toml`](./rokit.toml). Install or sync them with:

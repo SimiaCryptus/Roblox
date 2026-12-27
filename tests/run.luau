@@ -1,34 +1,38 @@
 --!strict
 
 local process = require("@lune/process")
-local Hello = require("../src/shared/Hello")
+
+local combatTests = require("./combat_resolver_test")
+local essenceTests = require("./essence_calculator_test")
+local limbTests = require("./limb_budget_test")
+local merchantTests = require("./merchant_economy_test")
 
 type TestCase = {
 	name: string,
 	fn: () -> (),
 }
 
-local tests: { TestCase } = {
-	{
-		name = "Hello.greet formats greeting",
-		fn = function()
-			local actual = Hello.greet("World")
-			assert(actual == "Hello, World!", `Expected "Hello, World!", got "{actual}"`)
-		end,
-	},
+local suites: { { suiteName: string, cases: { TestCase } } } = {
+	{ suiteName = "LimbBudget & LocomotionRules", cases = limbTests },
+	{ suiteName = "CombatResolver", cases = combatTests },
+	{ suiteName = "EssenceCalculator", cases = essenceTests },
+	{ suiteName = "MerchantEconomy & TerminalDialogue", cases = merchantTests },
 }
 
 local passed = 0
 local failed = 0
 
-for _, test in tests do
-	local ok, err = pcall(test.fn)
-	if ok then
-		passed += 1
-		print(`[PASS] {test.name}`)
-	else
-		failed += 1
-		print(`[FAIL] {test.name}: {err}`)
+for _, suite in suites do
+	print(`\n=== {suite.suiteName} ===`)
+	for _, test in suite.cases do
+		local ok, err = pcall(test.fn)
+		if ok then
+			passed += 1
+			print(`  [PASS] {test.name}`)
+		else
+			failed += 1
+			print(`  [FAIL] {test.name}: {err}`)
+		end
 	end
 end
 
