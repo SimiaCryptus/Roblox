@@ -64,6 +64,7 @@ function CameraController.new(): CameraInstance
 		local camPos = smoothedPivot + offset
 		camera.FieldOfView = rig.fov
 		camera.CFrame = CFrame.lookAt(camPos, smoothedPivot, Vector3.yAxis)
+		camera.Focus = CFrame.new(smoothedPivot)
 	end
 
 	return controller :: CameraInstance

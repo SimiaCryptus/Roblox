@@ -55,12 +55,56 @@ local function setupLeaderstats(player: Player)
 	local coinsVal = Instance.new("IntValue")
 	coinsVal.Name = "Coins"
 	coinsVal.Value = 0
+	scoreVal.Parent = stats
 	coinsVal.Parent = stats
 
 	local landmarksVal = Instance.new("IntValue")
 	landmarksVal.Name = "Landmarks"
 	landmarksVal.Value = 0
 	landmarksVal.Parent = stats
+end
+
+local function hideAndParkCharacter(character: Model)
+	local function parkInstance(inst: Instance)
+		if inst:IsA("BasePart") then
+			inst.Anchored = true
+			inst.CanCollide = false
+			inst.CanTouch = false
+			inst.CanQuery = false
+			inst.CastShadow = false
+			inst.Transparency = 1
+			inst.CFrame = CFrame.new(0, 5000, 0)
+		elseif inst:IsA("Decal") or inst:IsA("Texture") then
+			inst.Transparency = 1
+		elseif inst:IsA("ForceField") then
+			inst.Visible = false
+		elseif inst:IsA("Humanoid") then
+			inst.EvaluateStateMachine = false
+			inst.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+			inst.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+		end
+	end
+
+	for _, desc in character:GetDescendants() do
+		parkInstance(desc)
+	end
+	character.DescendantAdded:Connect(parkInstance)
+end
+
+local function bootstrapPlayer(player: Player)
+	setupLeaderstats(player)
+
+	-- Roblox only clones StarterPlayerScripts into PlayerScripts upon the first LoadCharacter().
+	-- Spawn once and immediately park/hide the default avatar well above FallenPartsDestroyHeight.
+	player.CharacterAdded:Connect(function(character: Model)
+		task.defer(function()
+			hideAndParkCharacter(character)
+		end)
+	end)
+
+	task.spawn(function()
+		player:LoadCharacterAsync()
+	end)
 end
 
 function GameServer.start()
@@ -84,9 +128,9 @@ function GameServer.start()
 	end
 
 	for _, player in Players:GetPlayers() do
-		setupLeaderstats(player)
+		bootstrapPlayer(player)
 	end
-	Players.PlayerAdded:Connect(setupLeaderstats)
+	Players.PlayerAdded:Connect(bootstrapPlayer)
 
 	local syncRemote = progressRemote :: RemoteEvent
 	syncRemote.OnServerEvent:Connect(
