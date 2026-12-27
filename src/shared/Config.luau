@@ -1,0 +1,73 @@
+--!strict
+
+local Config = {
+	-- World & Lattice Geometry (in tiles unless noted; 1 tile = TILE_SIZE studs)
+	DEFAULT_WORLD_SEED = 20261227,
+	TILE_SIZE = 4,
+	LATTICE_SPACING = 24, -- candidate flag intersections every 24 tiles (96 studs)
+	FLAG_PAD_HALF_WIDTH = 2, -- 5-tile flat safety pad centered on every flag
+	FLAG_HEIGHT_TILES = 4.5,
+	FLAG_INTERACT_HALF_WIDTH = 1.15,
+	MIN_GROUND_Y = 2,
+	MAX_GROUND_Y = 8,
+	PIT_DEATH_Y = -4,
+
+	-- Procedural Generation Probabilities
+	INTERSECTION_DENSITY = 0.72,
+	EXTRA_EDGE_OPEN_CHANCE = 0.80, -- chance non-spanning-tree edges stay open (vs Barrier)
+	LANDMARK_INTERVAL = 3, -- landmark beacon every N lattice steps on special coords
+
+	-- Player Dimensions (in tiles) & Kinematics (in tiles/sec and tiles/sec^2)
+	PLAYER_WIDTH = 0.72,
+	PLAYER_HEIGHT = 1.32,
+	PLAYER_MAX_HEALTH = 3,
+	MOVE_ACCEL_GROUND = 58.0,
+	MOVE_DECEL_GROUND = 52.0,
+	MOVE_SKID_ACCEL = 92.0,
+	MOVE_ACCEL_AIR = 38.0,
+	MOVE_DECEL_AIR = 14.0,
+	MAX_RUN_SPEED = 11.5,
+
+	JUMP_VELOCITY = 19.2,
+	GRAVITY_UP = 44.0,
+	GRAVITY_DOWN = 62.0,
+	JUMP_CUT_MULTIPLIER = 0.48,
+	MAX_FALL_SPEED = 26.0,
+	STOMP_BOUNCE_VELOCITY = 14.5,
+
+	COYOTE_TIME = 0.11,
+	JUMP_BUFFER_TIME = 0.12,
+	POST_HIT_INVULN_TIME = 1.25,
+	POST_TRANSITION_GRACE_TIME = 0.65,
+	FLAG_REUSE_COOLDOWN = 0.45,
+
+	-- 5-Beat Cinematic Flag Transition Timings (seconds)
+	TRANSITION_ACTIVATE_TIME = 0.15,
+	TRANSITION_REVEAL_TIME = 0.40,
+	TRANSITION_ORBIT_TIME = 0.90,
+	TRANSITION_COLLAPSE_TIME = 0.40,
+
+	-- Camera Settings
+	CAMERA_FOV_2D = 20,
+	CAMERA_DISTANCE_2D = 106, -- studs
+	CAMERA_FOV_3D = 48,
+	CAMERA_DISTANCE_3D = 48, -- studs
+	CAMERA_ELEVATION_3D = 16, -- studs lift during 3D reveal
+	CAMERA_HEIGHT_OFFSET_TILES = 2.4,
+
+	-- Simulation Bubble & Enemies (in lattice steps / tiles/sec)
+	ACTIVE_LATTICE_RADIUS = 2,
+	REVEAL_LATTICE_RADIUS = 2,
+	ENEMY_WIDTH = 0.80,
+	ENEMY_HEIGHT = 0.85,
+	GOOMBA_SPEED = 3.2,
+	KOOPA_SPEED = 3.8,
+	SHELL_SPEED = 15.5,
+	HUNTER_SPEED = 5.8,
+	WANDERER_SPEED = 4.6,
+	GUARDIAN_SPEED = 4.4,
+	ENEMY_FLAG_COOLDOWN = 1.8,
+	FLAG_EMERGENCE_TELEGRAPH_TIME = 0.75,
+}
+
+return Config

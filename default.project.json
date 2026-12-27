@@ -1,7 +1,17 @@
 {
-  "name": "roblox-game-test",
+  "name": "orthogonal-slice-platformer",
   "tree": {
     "$className": "DataModel",
+    "Workspace": {
+      "$properties": {
+        "Gravity": 196.2
+      }
+    },
+    "Players": {
+      "$properties": {
+        "CharacterAutoLoads": false
+      }
+    },
     "ReplicatedStorage": {
       "Shared": {
         "$path": "src/shared"
