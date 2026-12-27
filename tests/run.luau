@@ -2,6 +2,7 @@
 
 local process = require("@lune/process")
 local gravitySpecs = require("./gravity_math.spec")
+local matchSpecs = require("./match_rules.spec")
 local worldSpecs = require("./world_generator.spec")
 
 type TestCase = {
@@ -12,6 +13,10 @@ type TestCase = {
 local suites: { { suiteName: string, cases: { TestCase } } } = {
 	{ suiteName = "GravityMath & Rng", cases = gravitySpecs },
 	{ suiteName = "WorldGenerator & StateGraph (200 Seeds)", cases = worldSpecs },
+	{
+		suiteName = "MatchRules (Coins, Shrines, Vaults, Group Modes & Gadgets)",
+		cases = matchSpecs,
+	},
 }
 
 local passed = 0

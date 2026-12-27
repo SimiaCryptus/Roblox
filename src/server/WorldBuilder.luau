@@ -379,6 +379,34 @@ function WorldBuilder.buildWorld(world: GeneratedWorld): Folder
 	connectorsFolder.Name = "Connectors"
 	connectorsFolder.Parent = rootFolder
 
+	local coinsFolder = Instance.new("Folder")
+	coinsFolder.Name = "Coins"
+	coinsFolder.Parent = rootFolder
+
+	local shrinesFolder = Instance.new("Folder")
+	shrinesFolder.Name = "Shrines"
+	shrinesFolder.Parent = rootFolder
+
+	local vaultsFolder = Instance.new("Folder")
+	vaultsFolder.Name = "Vaults"
+	vaultsFolder.Parent = rootFolder
+
+	local cagesFolder = Instance.new("Folder")
+	cagesFolder.Name = "Cages"
+	cagesFolder.Parent = rootFolder
+
+	local exitsFolder = Instance.new("Folder")
+	exitsFolder.Name = "Exits"
+	exitsFolder.Parent = rootFolder
+
+	local curtainsFolder = Instance.new("Folder")
+	curtainsFolder.Name = "Curtains"
+	curtainsFolder.Parent = rootFolder
+
+	local wardensFolder = Instance.new("Folder")
+	wardensFolder.Name = "Wardens"
+	wardensFolder.Parent = rootFolder
+
 	local cellSize = world.cellSize
 
 	for _, room in world.rooms do
@@ -473,7 +501,171 @@ function WorldBuilder.buildWorld(world: GeneratedWorld): Folder
 		end
 	end
 
+	-- 6. Spawn Collectible Trail & Keystone Coins
+	for _, coin in world.coins do
+		local upVec = GravityMath.scale(GravityMath.axisToVec3(coin.downAxis), -1)
+		local orthos = GravityMath.getOrthogonalAxes(coin.downAxis)
+		local basis = GravityMath.basisFromUpAndForward(upVec, GravityMath.axisToVec3(orthos[1]))
+		local hoverPos = GravityMath.add(coin.worldPos, GravityMath.scale(upVec, 2.4))
+		local isKeystone = coin.kind == "Keystone"
+		local size = if isKeystone then Vector3.new(2.4, 2.4, 2.4) else Vector3.new(1.5, 0.35, 1.5)
+		local color = if isKeystone
+			then Color3.fromRGB(255, 214, 92)
+			else Color3.fromRGB(232, 184, 72)
+
+		local part = makePart(
+			`Coin_{coin.id}`,
+			size,
+			RobloxAdapter.toCFrame(hoverPos, basis),
+			color,
+			Enum.Material.Neon,
+			coinsFolder
+		)
+		part.CanCollide = false
+		part:SetAttribute("CoinId", coin.id)
+		part:SetAttribute("CoinKind", coin.kind)
+	end
+
+	-- 7. Spawn Sundial Banking Shrines
+	for _, shrine in world.shrines do
+		local upVec = GravityMath.scale(GravityMath.axisToVec3(shrine.downAxis), -1)
+		local orthos = GravityMath.getOrthogonalAxes(shrine.downAxis)
+		local basis = GravityMath.basisFromUpAndForward(upVec, GravityMath.axisToVec3(orthos[1]))
+		local pedPos = GravityMath.add(shrine.worldPos, GravityMath.scale(upVec, 1.8))
+
+		local pedestal = makePart(
+			`Shrine_{shrine.id}`,
+			Vector3.new(4.2, 3.6, 4.2),
+			RobloxAdapter.toCFrame(pedPos, basis),
+			Color3.fromRGB(224, 206, 162),
+			Enum.Material.Marble,
+			shrinesFolder
+		)
+		pedestal:SetAttribute("ShrineId", shrine.id)
+
+		local ringPos = GravityMath.add(shrine.worldPos, GravityMath.scale(upVec, 4.6))
+		local halo = makePart(
+			`ShrineHalo_{shrine.id}`,
+			Vector3.new(0.45, 4.0, 4.0),
+			RobloxAdapter.toCFrame(ringPos, basis) * CFrame.Angles(0, 0, math.rad(90)),
+			Color3.fromRGB(255, 215, 96),
+			Enum.Material.Neon,
+			shrinesFolder
+		)
+		halo.Shape = Enum.PartType.Cylinder
+		halo.CanCollide = false
+	end
+
+	-- 8. Spawn 2-Axis Relativity Vaults & Orthogonal Pressure Plates
+	for _, vault in world.vaults do
+		local chest = makePart(
+			`VaultCore_{vault.id}`,
+			Vector3.new(4.4, 4.4, 4.4),
+			CFrame.new(RobloxAdapter.toVector3(vault.worldPos)),
+			Color3.fromRGB(115, 224, 255),
+			Enum.Material.Glass,
+			vaultsFolder
+		)
+		chest.Transparency = 0.15
+		chest:SetAttribute("VaultId", vault.id)
+
+		for _, plate in vault.plates do
+			local upVec = GravityMath.scale(GravityMath.axisToVec3(plate.downAxis), -1)
+			local orthos = GravityMath.getOrthogonalAxes(plate.downAxis)
+			local basis =
+				GravityMath.basisFromUpAndForward(upVec, GravityMath.axisToVec3(orthos[1]))
+			local platePos = GravityMath.add(plate.worldPos, GravityMath.scale(upVec, 0.35))
+			local platePart = makePart(
+				`VaultPlate_{vault.id}_{plate.plateIndex}`,
+				Vector3.new(5.2, 0.5, 5.2),
+				RobloxAdapter.toCFrame(platePos, basis),
+				RobloxAdapter.axisAccentColor(plate.downAxis),
+				Enum.Material.Neon,
+				vaultsFolder
+			)
+			platePart:SetAttribute("VaultId", vault.id)
+			platePart:SetAttribute("PlateIndex", plate.plateIndex)
+			platePart:SetAttribute("ClaimableSurface", true)
+		end
+	end
+
+	-- 9. Spawn Atrium Prism Cages & Orthogonal Rescue Plates
+	for _, cage in world.cages do
+		local cageUp = GravityMath.scale(GravityMath.axisToVec3(cage.cageDown), -1)
+		local cageOrthos = GravityMath.getOrthogonalAxes(cage.cageDown)
+		local cageBasis =
+			GravityMath.basisFromUpAndForward(cageUp, GravityMath.axisToVec3(cageOrthos[1]))
+		local enclosurePos = GravityMath.add(cage.cagePos, GravityMath.scale(cageUp, 4.0))
+
+		local prism = makePart(
+			`PrismCage_{cage.id}`,
+			Vector3.new(7.5, 8.0, 7.5),
+			RobloxAdapter.toCFrame(enclosurePos, cageBasis),
+			Color3.fromRGB(245, 110, 110),
+			Enum.Material.ForceField,
+			cagesFolder
+		)
+		prism.CanCollide = false
+		prism:SetAttribute("CageId", cage.id)
+
+		local relUp = GravityMath.scale(GravityMath.axisToVec3(cage.releasePlateDown), -1)
+		local relOrthos = GravityMath.getOrthogonalAxes(cage.releasePlateDown)
+		local relBasis =
+			GravityMath.basisFromUpAndForward(relUp, GravityMath.axisToVec3(relOrthos[1]))
+		local relPos = GravityMath.add(cage.releasePlatePos, GravityMath.scale(relUp, 0.35))
+		local relPlate = makePart(
+			`CageRelease_{cage.id}`,
+			Vector3.new(5.6, 0.55, 5.6),
+			RobloxAdapter.toCFrame(relPos, relBasis),
+			Color3.fromRGB(108, 255, 168),
+			Enum.Material.Neon,
+			cagesFolder
+		)
+		relPlate:SetAttribute("CageId", cage.id)
+		relPlate:SetAttribute("ClaimableSurface", true)
+	end
+
+	-- 10. Spawn Exit Prisms (ignite bright cyan/gold once Vault Quota is banked)
+	for _, exitPrism in world.exits do
+		local upVec = GravityMath.scale(GravityMath.axisToVec3(exitPrism.downAxis), -1)
+		local orthos = GravityMath.getOrthogonalAxes(exitPrism.downAxis)
+		local basis = GravityMath.basisFromUpAndForward(upVec, GravityMath.axisToVec3(orthos[1]))
+		local pPos = GravityMath.add(exitPrism.worldPos, GravityMath.scale(upVec, 4.2))
+		local portal = makePart(
+			`ExitPrism_{exitPrism.id}`,
+			Vector3.new(5.4, 8.4, 1.6),
+			RobloxAdapter.toCFrame(pPos, basis),
+			Color3.fromRGB(92, 100, 116),
+			Enum.Material.Glass,
+			exitsFolder
+		)
+		portal.Transparency = 0.45
+		portal.CanCollide = false
+		portal:SetAttribute("ExitId", exitPrism.id)
+	end
+
 	return rootFolder
+end
+
+function WorldBuilder.spawnPolarityCurtain(curtainId: number, worldPos: Vec3, forcedDown: UnitAxis)
+	local worldFolder = Workspace:FindFirstChild("EscherWorld")
+	if not worldFolder then
+		return
+	end
+	local curtainsFolder = worldFolder:FindFirstChild("Curtains")
+	if not curtainsFolder then
+		return
+	end
+	local curtain = makePart(
+		`PolarityCurtain_{curtainId}`,
+		Vector3.new(7.0, 7.0, 0.6),
+		CFrame.new(RobloxAdapter.toVector3(worldPos)),
+		RobloxAdapter.axisAccentColor(forcedDown),
+		Enum.Material.ForceField,
+		curtainsFolder
+	)
+	curtain.CanCollide = false
+	curtain:SetAttribute("CurtainId", curtainId)
 end
 
 return WorldBuilder
