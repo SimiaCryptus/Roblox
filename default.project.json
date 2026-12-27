@@ -12,6 +12,12 @@
         "$path": "src/server"
       }
     },
+    "TextChatService": {
+      "$className": "TextChatService",
+      "$properties": {
+        "ChatVersion": "TextChatService"
+      }
+    },
     "StarterPlayer": {
       "StarterPlayerScripts": {
         "Client": {
