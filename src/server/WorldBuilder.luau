@@ -1,0 +1,479 @@
+--!strict
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+
+local GravityMath = require(ReplicatedStorage.Shared.GravityMath)
+local RobloxAdapter = require(ReplicatedStorage.Shared.RobloxAdapter)
+local RoomArchetypes = require(ReplicatedStorage.Shared.RoomArchetypes)
+local Types = require(ReplicatedStorage.Shared.Types)
+
+type UnitAxis = Types.UnitAxis
+type Int3 = Types.Int3
+type Vec3 = Types.Vec3
+type Basis3 = Types.Basis3
+type PlacedRoom = Types.PlacedRoom
+type PlacedSocket = Types.PlacedSocket
+type GeneratedWorld = Types.GeneratedWorld
+
+local WorldBuilder = {}
+
+local WALL_THICKNESS = 1.5
+local PORTAL_HALF_OPENING = 5.5
+
+local function makePart(
+	name: string,
+	size: Vector3,
+	cframe: CFrame,
+	color: Color3,
+	material: Enum.Material,
+	parent: Instance
+): Part
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Anchored = true
+	p.CanCollide = true
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	p.Size = size
+	p.CFrame = cframe
+	p.Color = color
+	p.Material = material
+	p.Parent = parent
+	return p
+end
+
+local function faceBasisForNormal(outwardAxis: UnitAxis, preferredDown: UnitAxis?): Basis3
+	local normalVec = GravityMath.axisToVec3(outwardAxis)
+	local upAxis: UnitAxis
+	if preferredDown ~= nil and GravityMath.areOrthogonalAxes(outwardAxis, preferredDown) then
+		upAxis = GravityMath.oppositeAxis(preferredDown)
+	else
+		local orthos = GravityMath.getOrthogonalAxes(outwardAxis)
+		upAxis = orthos[1]
+	end
+	local upVec = GravityMath.axisToVec3(upAxis)
+	local rightVec = GravityMath.normalize(GravityMath.cross(upVec, normalVec))
+	return {
+		right = rightVec,
+		up = upVec,
+		back = normalVec,
+	}
+end
+
+local function roomContainsCell(room: PlacedRoom, target: Int3): boolean
+	for _, c in room.worldCells do
+		if GravityMath.int3Equals(c, target) then
+			return true
+		end
+	end
+	return false
+end
+
+local function findConnectedSocketOnFace(
+	room: PlacedRoom,
+	cell: Int3,
+	faceAxis: UnitAxis
+): PlacedSocket?
+	for _, s in room.sockets do
+		if
+			s.connectedRoomId ~= nil
+			and GravityMath.int3Equals(s.worldCell, cell)
+			and s.exitNormal == faceAxis
+		then
+			return s
+		end
+	end
+	return nil
+end
+
+local function isWalkableDownInRoom(room: PlacedRoom, axis: UnitAxis): boolean
+	for _, d in room.walkableDowns do
+		if d == axis then
+			return true
+		end
+	end
+	return false
+end
+
+local function buildWallFace(
+	roomFolder: Folder,
+	room: PlacedRoom,
+	cell: Int3,
+	faceAxis: UnitAxis,
+	cellSize: number
+)
+	local connectedSocket = findConnectedSocketOnFace(room, cell, faceAxis)
+	local cellCenter = RobloxAdapter.cellCenterToVec3(cell, cellSize)
+	local faceNormal = GravityMath.axisToVec3(faceAxis)
+	local halfCell = cellSize * 0.5
+	local faceCenter =
+		GravityMath.add(cellCenter, GravityMath.scale(faceNormal, halfCell - WALL_THICKNESS * 0.5))
+
+	local isWalkableFloor = isWalkableDownInRoom(room, faceAxis)
+	local surfaceColor = if isWalkableFloor
+		then RobloxAdapter.axisSurfaceColor(faceAxis)
+		else Color3.fromRGB(64, 68, 76)
+	local surfaceMat = if isWalkableFloor then Enum.Material.Limestone else Enum.Material.Slate
+
+	local basis =
+		faceBasisForNormal(faceAxis, if connectedSocket then connectedSocket.localDown else nil)
+	local baseCF = RobloxAdapter.toCFrame(faceCenter, basis)
+
+	if connectedSocket == nil then
+		local slab = makePart(
+			`Face_{faceAxis}`,
+			Vector3.new(cellSize, cellSize, WALL_THICKNESS),
+			baseCF,
+			surfaceColor,
+			surfaceMat,
+			roomFolder
+		)
+		slab:SetAttribute("ClaimableSurface", isWalkableFloor)
+		if isWalkableFloor then
+			-- Inlaid architectural brass/cobalt/copper trim framing walkable gravity planes
+			local trim = makePart(
+				`Trim_{faceAxis}`,
+				Vector3.new(cellSize - 4, cellSize - 4, 0.25),
+				baseCF * CFrame.new(0, 0, -WALL_THICKNESS * 0.5 - 0.05),
+				RobloxAdapter.axisAccentColor(faceAxis),
+				Enum.Material.Metal,
+				roomFolder
+			)
+			trim.CanCollide = false
+		end
+	else
+		-- Build open Escher portal archway with 4 surrounding lintels so doorway is clear!
+		local sideWidth = math.max(2.0, (cellSize - PORTAL_HALF_OPENING * 2) * 0.5)
+		local sideOffset = PORTAL_HALF_OPENING + sideWidth * 0.5
+
+		local leftPillar = makePart(
+			`PortalLeft_{faceAxis}`,
+			Vector3.new(sideWidth, cellSize, WALL_THICKNESS),
+			baseCF * CFrame.new(-sideOffset, 0, 0),
+			surfaceColor,
+			surfaceMat,
+			roomFolder
+		)
+		leftPillar:SetAttribute("ClaimableSurface", isWalkableFloor)
+
+		local rightPillar = makePart(
+			`PortalRight_{faceAxis}`,
+			Vector3.new(sideWidth, cellSize, WALL_THICKNESS),
+			baseCF * CFrame.new(sideOffset, 0, 0),
+			surfaceColor,
+			surfaceMat,
+			roomFolder
+		)
+		rightPillar:SetAttribute("ClaimableSurface", isWalkableFloor)
+
+		-- Bottom sill sits flush with the socket's local floor so walking through is seamless
+		local topHeight = math.max(2.0, (cellSize - PORTAL_HALF_OPENING * 2) * 0.5)
+		local topOffset = PORTAL_HALF_OPENING + topHeight * 0.5
+
+		local topLintel = makePart(
+			`PortalTop_{faceAxis}`,
+			Vector3.new(PORTAL_HALF_OPENING * 2, topHeight, WALL_THICKNESS),
+			baseCF * CFrame.new(0, topOffset, 0),
+			surfaceColor,
+			surfaceMat,
+			roomFolder
+		)
+		topLintel:SetAttribute("ClaimableSurface", isWalkableFloor)
+
+		local bottomSill = makePart(
+			`PortalBottom_{faceAxis}`,
+			Vector3.new(PORTAL_HALF_OPENING * 2, topHeight, WALL_THICKNESS),
+			baseCF * CFrame.new(0, -topOffset, 0),
+			RobloxAdapter.axisSurfaceColor(connectedSocket.localDown),
+			Enum.Material.Limestone,
+			roomFolder
+		)
+		bottomSill:SetAttribute("TargetDownAxis", connectedSocket.localDown)
+		bottomSill:SetAttribute("ClaimableSurface", true)
+
+		-- Glowing portal arch keystone accent indicating this threshold's Down direction
+		local archFrame = makePart(
+			`PortalKeystone_{faceAxis}`,
+			Vector3.new(PORTAL_HALF_OPENING * 2 + 1.2, 0.9, WALL_THICKNESS + 0.5),
+			baseCF * CFrame.new(0, PORTAL_HALF_OPENING + 0.45, 0),
+			RobloxAdapter.axisAccentColor(connectedSocket.localDown),
+			Enum.Material.Neon,
+			roomFolder
+		)
+		archFrame.CanCollide = false
+	end
+end
+
+-- Build a 7-step 90-degree folded Escher corner staircase between orthogonal planes d1 and d2!
+local function buildQuarterEscherStair(
+	parent: Instance,
+	anchorCenter: Vec3,
+	d1: UnitAxis,
+	d2: UnitAxis,
+	lateralOffset: number,
+	radius: number
+)
+	local v1 = GravityMath.axisToVec3(d1)
+	local v2 = GravityMath.axisToVec3(d2)
+	local lateral = GravityMath.normalize(GravityMath.cross(v1, v2))
+	local baseOrigin = GravityMath.add(anchorCenter, GravityMath.scale(lateral, lateralOffset))
+
+	local numSteps = 7
+	for stepIdx = 1, numSteps do
+		local t = (stepIdx - 0.5) / numSteps
+		local theta = t * (math.pi * 0.5)
+		local radial = GravityMath.add(
+			GravityMath.scale(v1, math.cos(theta)),
+			GravityMath.scale(v2, math.sin(theta))
+		)
+		local tangent = GravityMath.add(
+			GravityMath.scale(v1, -math.sin(theta)),
+			GravityMath.scale(v2, math.cos(theta))
+		)
+		local stepUp = GravityMath.scale(radial, -1)
+		local stepPos = GravityMath.add(baseOrigin, GravityMath.scale(radial, radius))
+		local stepBasis: Basis3 = {
+			right = lateral,
+			up = GravityMath.normalize(stepUp),
+			back = GravityMath.normalize(GravityMath.scale(tangent, -1)),
+		}
+
+		local targetDown: UnitAxis? = nil
+		if stepIdx <= 2 then
+			targetDown = d1
+		elseif stepIdx >= numSteps - 1 then
+			targetDown = d2
+		end
+
+		local stepColor = if stepIdx <= 3
+			then RobloxAdapter.axisSurfaceColor(d1)
+			elseif stepIdx >= 5 then RobloxAdapter.axisSurfaceColor(d2)
+			else RobloxAdapter.axisAccentColor(d2)
+
+		local stepPart = makePart(
+			`EscherStep_{d1}_{d2}_{stepIdx}`,
+			Vector3.new(6.8, 1.3, (radius * 1.65) / numSteps + 1.1),
+			RobloxAdapter.toCFrame(stepPos, stepBasis),
+			stepColor,
+			Enum.Material.Marble,
+			parent
+		)
+		stepPart:SetAttribute("ClaimableSurface", true)
+		if targetDown ~= nil then
+			stepPart:SetAttribute("TargetDownAxis", targetDown)
+		end
+	end
+end
+
+local function buildPlumbBobTellTale(parent: Instance, origin: Vec3, downAxis: UnitAxis)
+	local downVec = GravityMath.axisToVec3(downAxis)
+	local orthos = GravityMath.getOrthogonalAxes(downAxis)
+	local forward = GravityMath.axisToVec3(orthos[1])
+	local basis = GravityMath.basisFromUpAndForward(GravityMath.scale(downVec, -1), forward)
+
+	local rodCenter = GravityMath.add(origin, GravityMath.scale(downVec, 2.2))
+	local rod = makePart(
+		`PlumbRod_{downAxis}`,
+		Vector3.new(0.22, 4.4, 0.22),
+		RobloxAdapter.toCFrame(rodCenter, basis),
+		Color3.fromRGB(184, 152, 86),
+		Enum.Material.Metal,
+		parent
+	)
+	rod.CanCollide = false
+
+	local bobCenter = GravityMath.add(origin, GravityMath.scale(downVec, 4.7))
+	local bob = makePart(
+		`PlumbBob_{downAxis}`,
+		Vector3.new(1.1, 1.4, 1.1),
+		RobloxAdapter.toCFrame(bobCenter, basis),
+		RobloxAdapter.axisAccentColor(downAxis),
+		Enum.Material.Neon,
+		parent
+	)
+	bob.Shape = Enum.PartType.Ball
+	bob.CanCollide = false
+end
+
+local function buildAtriumLandmark(parent: Instance, center: Vec3, kind: Types.LandmarkKind)
+	if kind == "None" then
+		return
+	end
+	local c = RobloxAdapter.toVector3(center)
+	if kind == "Astrolabe" then
+		for i = 1, 3 do
+			local ring = makePart(
+				`AstrolabeRing_{i}`,
+				Vector3.new(12 - i * 1.6, 0.9, 12 - i * 1.6),
+				CFrame.new(c) * CFrame.Angles(math.rad(i * 52), math.rad(i * 37), 0),
+				Color3.fromRGB(217, 177, 89),
+				Enum.Material.Metal,
+				parent
+			)
+			ring.CanCollide = false
+		end
+		local core = makePart(
+			"AstrolabeCore",
+			Vector3.new(3.2, 3.2, 3.2),
+			CFrame.new(c),
+			Color3.fromRGB(255, 224, 140),
+			Enum.Material.Neon,
+			parent
+		)
+		core.Shape = Enum.PartType.Ball
+		core.CanCollide = false
+	elseif kind == "Tribar" then
+		local armOffsets = {
+			{ pos = Vector3.new(0, 3.5, 0), size = Vector3.new(9, 1.8, 1.8) },
+			{ pos = Vector3.new(3.6, 0, 0), size = Vector3.new(1.8, 9, 1.8) },
+			{ pos = Vector3.new(0, -3.5, 3.6), size = Vector3.new(1.8, 1.8, 9) },
+		}
+		for idx, arm in armOffsets do
+			makePart(
+				`TribarArm_{idx}`,
+				arm.size,
+				CFrame.new(c + arm.pos),
+				Color3.fromRGB(218, 208, 188),
+				Enum.Material.Marble,
+				parent
+			)
+		end
+	elseif kind == "Sundial" then
+		makePart(
+			"SundialGnomon",
+			Vector3.new(1.4, 11.0, 4.2),
+			CFrame.new(c) * CFrame.Angles(0, 0, math.rad(28)),
+			Color3.fromRGB(205, 162, 84),
+			Enum.Material.Metal,
+			parent
+		)
+	else
+		makePart(
+			"BelltowerSpire",
+			Vector3.new(3.0, 13.0, 3.0),
+			CFrame.new(c),
+			Color3.fromRGB(128, 146, 168),
+			Enum.Material.Slate,
+			parent
+		)
+	end
+end
+
+function WorldBuilder.buildWorld(world: GeneratedWorld): Folder
+	local existing = Workspace:FindFirstChild("EscherWorld")
+	if existing then
+		existing:Destroy()
+	end
+
+	local rootFolder = Instance.new("Folder")
+	rootFolder.Name = "EscherWorld"
+	rootFolder:SetAttribute("Seed", world.seed)
+	rootFolder.Parent = Workspace
+
+	local roomsFolder = Instance.new("Folder")
+	roomsFolder.Name = "Rooms"
+	roomsFolder.Parent = rootFolder
+
+	local connectorsFolder = Instance.new("Folder")
+	connectorsFolder.Name = "Connectors"
+	connectorsFolder.Parent = rootFolder
+
+	local cellSize = world.cellSize
+
+	for _, room in world.rooms do
+		local roomFolder = Instance.new("Folder")
+		roomFolder.Name = `Room_{room.id}_{room.archetypeId}`
+		roomFolder:SetAttribute("RoomId", room.id)
+		roomFolder:SetAttribute("Category", room.category)
+		roomFolder.Parent = roomsFolder
+
+		-- 1. Build outer shell walls & open doorways
+		for _, cell in room.worldCells do
+			for _, faceAxis in GravityMath.ALL_AXES do
+				local neighbor = GravityMath.addInt3(cell, GravityMath.axisToInt3(faceAxis))
+				if not roomContainsCell(room, neighbor) then
+					buildWallFace(roomFolder, room, cell, faceAxis, cellSize)
+				end
+			end
+		end
+
+		-- 2. Compute room bounding center for stairs, landmarks, and gravity tell-tales
+		local sx, sy, sz = 0, 0, 0
+		for _, c in room.worldCells do
+			sx += c.x * cellSize
+			sy += c.y * cellSize
+			sz += c.z * cellSize
+		end
+		local nCells = math.max(#room.worldCells, 1)
+		local roomCenter: Vec3 = { x = sx / nCells, y = sy / nCells, z = sz / nCells }
+
+		-- 3. Build interior Escher Folded Stairways for each internal transition
+		local arch = RoomArchetypes.getById(room.archetypeId)
+		local stairRadius = if room.category == "Atrium" then cellSize * 0.88 else cellSize * 0.42
+		for idx, internal in arch.internalTransitions do
+			local d1 = GravityMath.rotateAxis(room.basis, internal.fromDown)
+			local d2 = GravityMath.rotateAxis(room.basis, internal.toDown)
+			local latOffset = ((idx % 3) - 1) * 4.2
+			if GravityMath.areOrthogonalAxes(d1, d2) then
+				buildQuarterEscherStair(roomFolder, roomCenter, d1, d2, latOffset, stairRadius)
+			else
+				-- 180-degree Twist180: build two 90-degree helical quarters around an orthogonal wall!
+				local midAxis = GravityMath.getOrthogonalAxes(d1)[1]
+				buildQuarterEscherStair(roomFolder, roomCenter, d1, midAxis, -3.5, stairRadius)
+				buildQuarterEscherStair(roomFolder, roomCenter, midAxis, d2, 3.5, stairRadius)
+			end
+		end
+
+		-- 4. Build passive hanging Plumb-Bob Tell-Tales for each walkable gravity axis in the room
+		for idx, wd in room.walkableDowns do
+			local offset = GravityMath.scale(GravityMath.axisToVec3(wd), -cellSize * 0.16)
+			local lateralAxes = GravityMath.getOrthogonalAxes(wd)
+			local spread =
+				GravityMath.scale(GravityMath.axisToVec3(lateralAxes[((idx - 1) % 4) + 1]), 3.5)
+			buildPlumbBobTellTale(
+				roomFolder,
+				GravityMath.add(roomCenter, GravityMath.add(offset, spread)),
+				wd
+			)
+		end
+
+		-- 5. Landmark centerpiece for Atriums / Shrines / Vaults
+		if room.landmark ~= "None" then
+			buildAtriumLandmark(roomFolder, roomCenter, room.landmark)
+		end
+	end
+
+	-- Build cross-threshold transition bridges where room-to-room portals fold or twist gravity
+	for idx, conn in world.connections do
+		if conn.kind ~= "Flat" then
+			local vFrom = GravityMath.axisToVec3(conn.fromDown)
+			local vTo = GravityMath.axisToVec3(conn.toDown)
+			local blendedDown = GravityMath.normalize(GravityMath.add(vFrom, vTo))
+			if GravityMath.length(GravityMath.add(vFrom, vTo)) < 0.1 then
+				local ortho = GravityMath.getOrthogonalAxes(conn.fromDown)[1]
+				blendedDown = GravityMath.axisToVec3(ortho)
+			end
+			local padUp = GravityMath.scale(blendedDown, -1)
+			local orthos = GravityMath.getOrthogonalAxes(conn.toDown)
+			local basis =
+				GravityMath.basisFromUpAndForward(padUp, GravityMath.axisToVec3(orthos[1]))
+			local bridgePos =
+				GravityMath.add(conn.worldMidpoint, GravityMath.scale(blendedDown, 5.2))
+			local pad = makePart(
+				`ThresholdFold_{idx}`,
+				Vector3.new(7.5, 1.2, 5.5),
+				RobloxAdapter.toCFrame(bridgePos, basis),
+				RobloxAdapter.axisAccentColor(conn.toDown),
+				Enum.Material.Marble,
+				connectorsFolder
+			)
+			pad:SetAttribute("ClaimableSurface", true)
+			pad:SetAttribute("TargetDownAxis", conn.toDown)
+		end
+	end
+
+	return rootFolder
+end
+
+return WorldBuilder
