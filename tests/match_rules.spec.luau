@@ -229,6 +229,55 @@ local specs: { TestCase } = {
 			)
 		end,
 	},
+	{
+		name = "Canonical ability assignment only exposes mode-essential tools and EchoPulse/CrownSense respect cooldowns",
+		fn = function()
+			assert(
+				MatchRules.getCanonicalAbilityForPlayer("SoloHeist", "Runner") == "DecoyChime",
+				"SoloHeist Runner needs DecoyChime"
+			)
+			assert(
+				MatchRules.getCanonicalAbilityForPlayer("CrownAndCoin", "Runner") == nil,
+				"CrownAndCoin Runner should have empty hotbar"
+			)
+			assert(
+				MatchRules.getCanonicalAbilityForPlayer("CrownAndCoin", "Crowned") == "CrownSense",
+				"CrownAndCoin Crowned should equip CrownSense"
+			)
+			assert(
+				MatchRules.getCanonicalAbilityForPlayer("EscherHunt", "Runner") == "PolaritySnare",
+				"EscherHunt Runner should equip PolaritySnare"
+			)
+			assert(
+				MatchRules.getCanonicalAbilityForPlayer("EscherHunt", "Seeker") == "EchoPulse",
+				"EscherHunt Seeker should equip EchoPulse"
+			)
+			assert(
+				MatchRules.getCanonicalAbilityForPlayer("EscherHunt", "Caged") == nil,
+				"Caged player must have no tools"
+			)
+
+			local world = WorldGenerator.generate(1515, { targetRooms = 15, numAtriums = 2 })
+			local match = MatchRules.createMatch(world, {
+				{ id = "c1", name = "Crowned" },
+				{ id = "r1", name = "PoorRunner" },
+				{ id = "r2", name = "RichRunner" },
+			}, "CrownAndCoin")
+
+			match.players["r1"].unbankedCoins = 2
+			match.players["r1"].position = { x = 10, y = 0, z = 0 }
+			match.players["r2"].unbankedCoins = 14
+			match.players["r2"].position = { x = 50, y = 20, z = 0 }
+
+			local ok1, pingedPos = MatchRules.useEchoPulse(match, "c1")
+			assert(ok1 and pingedPos ~= nil, "CrownSense pulse should succeed")
+			assert(pingedPos.x == 50, "CrownSense should target the richest unbanked Runner")
+
+			-- Immediate second activation blocked by cooldown
+			local okCooldown, _ = MatchRules.useEchoPulse(match, "c1")
+			assert(not okCooldown, "EchoPulse/CrownSense must respect cooldown")
+		end,
+	},
 }
 
 return specs

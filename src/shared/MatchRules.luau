@@ -15,6 +15,7 @@ export type PingKind =
 	| "VaultUnlockPing"
 	| "DecoyChime"
 	| "PolarityFlip"
+	| "EchoPulse"
 	| "TagEvent"
 	| "CageRescue"
 
@@ -50,6 +51,7 @@ export type PlayerMatchState = {
 	heartsRemaining: number,
 	cagedInId: number?,
 	tagImmunityUntil: number,
+	echoPulseReadyAt: number,
 }
 
 export type MatchConfig = {
@@ -219,6 +221,7 @@ function MatchRules.createMatch(
 			heartsRemaining = if mode == "SoloHeist" then 3 else 1,
 			cagedInId = nil,
 			tagImmunityUntil = 0,
+			echoPulseReadyAt = 0,
 		}
 		table.insert(order, entry.id)
 	end
@@ -377,7 +380,78 @@ function MatchRules.stepVaultPlate(
 	return true, false
 end
 
--- Runner Gadget 1: Spend 3 unbanked coins to toss a Decoy Chime onto an orthogonal plane
+function MatchRules.getCanonicalAbilityForPlayer(mode: GameMode, role: PlayerRole): string?
+	if role == "Caged" or role == "Escaped" then
+		return nil
+	end
+	if mode == "SoloHeist" then
+		return if role == "Runner" then "DecoyChime" else nil
+	elseif mode == "EscherHunt" or mode == "RelativityInfection" then
+		if role == "Runner" then
+			return "PolaritySnare"
+		elseif role == "Seeker" then
+			return "EchoPulse"
+		end
+		return nil
+	elseif mode == "CrownAndCoin" then
+		return if role == "Crowned" then "CrownSense" else nil
+	end
+	return nil
+end
+
+function MatchRules.useEchoPulse(match: MatchInstance, seekerId: string): (boolean, Vec3?)
+	if match.ended then
+		return false, nil
+	end
+	local seeker = match.players[seekerId]
+	if not seeker or (seeker.role ~= "Seeker" and seeker.role ~= "Crowned") then
+		return false, nil
+	end
+	if match.elapsed < seeker.echoPulseReadyAt then
+		return false, nil
+	end
+
+	local bestTarget: PlayerMatchState? = nil
+	local bestScore = -math.huge
+
+	for _, pid in match.playerOrder do
+		if pid ~= seekerId then
+			local candidate = match.players[pid]
+			if candidate and candidate.role == "Runner" then
+				local dist = GravityMath.distance(seeker.position, candidate.position)
+				-- CrownSense prioritizes richest unbanked Runner; EchoPulse prioritizes closest Runner
+				local score = if match.config.mode == "CrownAndCoin"
+					then (candidate.unbankedCoins * 25.0 - dist * 0.1)
+					else (-dist + candidate.unbankedCoins * 1.5)
+				if score > bestScore then
+					bestScore = score
+					bestTarget = candidate
+				end
+			end
+		end
+	end
+
+	local cooldown = if match.config.mode == "CrownAndCoin" then 6.0 else 8.0
+	seeker.echoPulseReadyAt = match.elapsed + cooldown
+
+	if bestTarget ~= nil then
+		emitPing(
+			match,
+			"EchoPulse",
+			bestTarget.position,
+			bestTarget.roomId,
+			bestTarget.downAxis,
+			seekerId
+		)
+		return true, bestTarget.position
+	end
+
+	-- Even if no runner found (e.g. testing solo), emit local pulse at seeker
+	emitPing(match, "EchoPulse", seeker.position, seeker.roomId, seeker.downAxis, seekerId)
+	return true, seeker.position
+end
+
+-- Runner Gadget 1: Spend 3 unbanked coins to toss a Decoy Chime onto an aimed or orthogonal plane
 function MatchRules.useDecoyChime(
 	match: MatchInstance,
 	playerId: string,

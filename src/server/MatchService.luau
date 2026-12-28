@@ -156,6 +156,96 @@ function MatchService.new(initialSeed: number): MatchServiceInstance
 		return bestRoomId, bestDist
 	end
 
+	local function formatCanonicalToolLabel(
+		abilityId: string,
+		ps: MatchRules.PlayerMatchState,
+		match: MatchInstance
+	): (string, string)
+		if abilityId == "DecoyChime" then
+			local ready = ps.unbankedCoins >= match.config.gadgetCost
+			local label = if ready then "Decoy Chime [3c]" else "Decoy Chime [Need 3c]"
+			local tip =
+				"Costs 3 carried coins. Click to toss a resonant chime bell where you aim to lure Pendulum Wardens."
+			return label, tip
+		elseif abilityId == "PolaritySnare" then
+			local ready = ps.unbankedCoins >= match.config.gadgetCost
+			local label = if ready then "Polarity Snare [3c]" else "Polarity Snare [Need 3c]"
+			local tip =
+				"Costs 3 carried coins. Click to place an Escher archway snare that flips pursuing Seekers 90 degrees."
+			return label, tip
+		elseif abilityId == "EchoPulse" then
+			local rem = math.ceil(math.max(0, ps.echoPulseReadyAt - match.elapsed))
+			local label = if rem > 0 then `Echo Pulse ({rem}s)` else "Echo Pulse"
+			local tip =
+				"8s cooldown. Emits a cross-gravity sonar pulse revealing the nearest Runner."
+			return label, tip
+		else
+			local rem = math.ceil(math.max(0, ps.echoPulseReadyAt - match.elapsed))
+			local label = if rem > 0 then `Crown Sense ({rem}s)` else "Crown Sense"
+			local tip =
+				"6s cooldown. Pings the Runner holding the most unbanked coins so you can claim their bounty."
+			return label, tip
+		end
+	end
+
+	local function syncCanonicalAbilityTools(
+		player: Player,
+		ps: MatchRules.PlayerMatchState,
+		match: MatchInstance
+	)
+		local requiredAbility = MatchRules.getCanonicalAbilityForPlayer(match.config.mode, ps.role)
+		local backpack = player:FindFirstChildOfClass("Backpack")
+		local char = player.Character
+		if not backpack then
+			return
+		end
+
+		local existingTool: Tool? = nil
+		local containers: { Instance } = { backpack }
+		if char then
+			table.insert(containers, char)
+		end
+
+		for _, container in containers do
+			for _, child in container:GetChildren() do
+				if child:IsA("Tool") and child:GetAttribute("IsRelativityAbility") == true then
+					if
+						requiredAbility ~= nil
+						and child:GetAttribute("AbilityId") == requiredAbility
+						and existingTool == nil
+					then
+						existingTool = child
+					else
+						child:Destroy()
+					end
+				end
+			end
+		end
+
+		if requiredAbility == nil then
+			return
+		end
+
+		local label, tooltip = formatCanonicalToolLabel(requiredAbility, ps, match)
+		if existingTool == nil then
+			local tool = Instance.new("Tool")
+			tool.RequiresHandle = false
+			tool.CanBeDropped = false
+			tool.Name = label
+			tool.ToolTip = tooltip
+			tool:SetAttribute("IsRelativityAbility", true)
+			tool:SetAttribute("AbilityId", requiredAbility)
+			tool.Parent = backpack
+		else
+			if existingTool.Name ~= label then
+				existingTool.Name = label
+			end
+			if existingTool.ToolTip ~= tooltip then
+				existingTool.ToolTip = tooltip
+			end
+		end
+	end
+
 	local function syncPlayerAttributes(player: Player, ps: MatchRules.PlayerMatchState)
 		player:SetAttribute("Role", ps.role)
 		player:SetAttribute("UnbankedCoins", ps.unbankedCoins)
@@ -172,6 +262,10 @@ function MatchService.new(initialSeed: number): MatchServiceInstance
 			speedMult = 0.25
 		end
 		player:SetAttribute("SpeedMultiplier", speedMult)
+
+		if activeMatch then
+			syncCanonicalAbilityTools(player, ps, activeMatch)
+		end
 	end
 
 	local function flushNewPings(match: MatchInstance)
@@ -342,6 +436,7 @@ function MatchService.new(initialSeed: number): MatchServiceInstance
 				heartsRemaining = if match.config.mode == "SoloHeist" then 3 else 1,
 				cagedInId = nil,
 				tagImmunityUntil = match.elapsed + 2.0,
+				echoPulseReadyAt = 0,
 			}
 			match.players[pid] = ps
 			table.insert(match.playerOrder, pid)
@@ -406,24 +501,58 @@ function MatchService.new(initialSeed: number): MatchServiceInstance
 				if ps.role ~= "Caged" then
 					ps.downAxis = arg :: UnitAxis
 				end
-			elseif actionName == "UseDecoy" and ps then
-				local orthos = GravityMath.getOrthogonalAxes(ps.downAxis)
-				local decoyDown = orthos[1]
-				local room = match.world.rooms[ps.roomId] or match.world.rooms[1]
-				local decoyPos = StateGraph.surfaceWorldPos(room, decoyDown, match.world.cellSize)
-				if MatchRules.useDecoyChime(match, pid, decoyPos, room.id, decoyDown) then
-					syncPlayerAttributes(player, ps)
-					flushNewPings(match)
-				end
-			elseif actionName == "UseCurtain" and ps then
-				local curtain = MatchRules.deployPolarityCurtain(match, pid, ps.position, ps.roomId)
-				if curtain then
-					WorldBuilder.spawnPolarityCurtain(
-						curtain.id,
-						curtain.worldPos,
-						curtain.forcedDown
-					)
-					syncPlayerAttributes(player, ps)
+			elseif actionName == "ActivateAbilityTool" and ps then
+				local allowedAbility =
+					MatchRules.getCanonicalAbilityForPlayer(match.config.mode, ps.role)
+				if allowedAbility == "DecoyChime" then
+					local decoyDown: UnitAxis = GravityMath.getOrthogonalAxes(ps.downAxis)[1]
+					local room = match.world.rooms[ps.roomId] or match.world.rooms[1]
+					local decoyPos =
+						StateGraph.surfaceWorldPos(room, decoyDown, match.world.cellSize)
+
+					-- Use aimed 3D hit point & surface normal from camera raycast when provided
+					if typeof(arg) == "table" then
+						local payload = arg :: { [string]: any }
+						if typeof(payload.aimPos) == "Vector3" then
+							local aimedVec = RobloxAdapter.fromVector3(payload.aimPos)
+							if GravityMath.distance(aimedVec, ps.position) <= 75.0 then
+								decoyPos = aimedVec
+								local aimedRoomId, _ = findNearestRoomId(match.world, decoyPos)
+								room = match.world.rooms[aimedRoomId] or room
+								if typeof(payload.aimNormal) == "Vector3" then
+									local inward = GravityMath.scale(
+										RobloxAdapter.fromVector3(payload.aimNormal),
+										-1
+									)
+									decoyDown = GravityMath.snapToUnitAxis(inward)
+								end
+							end
+						end
+					end
+
+					if MatchRules.useDecoyChime(match, pid, decoyPos, room.id, decoyDown) then
+						WorldBuilder.spawnDecoyBell(decoyPos, decoyDown)
+						syncPlayerAttributes(player, ps)
+						flushNewPings(match)
+					end
+				elseif allowedAbility == "PolaritySnare" then
+					local curtain =
+						MatchRules.deployPolarityCurtain(match, pid, ps.position, ps.roomId)
+					if curtain then
+						WorldBuilder.spawnPolarityCurtain(
+							curtain.id,
+							curtain.worldPos,
+							curtain.forcedDown,
+							ps.downAxis
+						)
+						syncPlayerAttributes(player, ps)
+					end
+				elseif allowedAbility == "EchoPulse" or allowedAbility == "CrownSense" then
+					local ok, _ = MatchRules.useEchoPulse(match, pid)
+					if ok then
+						syncPlayerAttributes(player, ps)
+						flushNewPings(match)
+					end
 				end
 			elseif actionName == "SelectMode" and typeof(arg) == "string" and VALID_MODES[arg] then
 				preferredMode = arg :: GameMode
@@ -538,9 +667,9 @@ function MatchService.new(initialSeed: number): MatchServiceInstance
 							then
 								local ok, _ = MatchRules.collectCoin(match, pid, coin.id)
 								if ok and coinsFolder then
-									local coinPart = coinsFolder:FindFirstChild(`Coin_{coin.id}`)
-									if coinPart and coinPart:IsA("BasePart") then
-										coinPart.Transparency = 1
+									local coinInst = coinsFolder:FindFirstChild(`Coin_{coin.id}`)
+									if coinInst then
+										coinInst:Destroy()
 									end
 								end
 							end

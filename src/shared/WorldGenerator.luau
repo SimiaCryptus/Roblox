@@ -799,7 +799,7 @@ local function buildSingleAttempt(
 			local upVec = GravityMath.scale(GravityMath.axisToVec3(wd), -1)
 			local tangentDelta =
 				GravityMath.projectOntoPlane(GravityMath.sub(rawWorld, surfaceAnchor), upVec)
-			local hoverHeight = if slot.kind == "Keystone" then 6.8 else 3.0
+			local hoverHeight = if slot.kind == "Keystone" then 5.6 else 2.25
 			local wp = GravityMath.add(
 				GravityMath.add(surfaceAnchor, GravityMath.scale(tangentDelta, 0.55)),
 				GravityMath.scale(upVec, hoverHeight)

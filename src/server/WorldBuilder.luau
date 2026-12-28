@@ -1,5 +1,6 @@
 --!strict
 
+local Debris = game:GetService("Debris")
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -448,6 +449,152 @@ local function configureEscherLighting()
 	Lighting.ColorShift_Bottom = Color3.fromRGB(168, 182, 204)
 end
 
+local function buildDetailedCoinModel(coin: Types.SpawnedCoin, parent: Instance): Model
+	local upVec = GravityMath.scale(GravityMath.axisToVec3(coin.downAxis), -1)
+	local orthos = GravityMath.getOrthogonalAxes(coin.downAxis)
+	local basis = GravityMath.basisFromUpAndForward(upVec, GravityMath.axisToVec3(orthos[1]))
+	local baseCF = RobloxAdapter.toCFrame(coin.worldPos, basis)
+
+	local model = Instance.new("Model")
+	model.Name = `Coin_{coin.id}`
+	model:SetAttribute("CoinId", coin.id)
+	model:SetAttribute("CoinKind", coin.kind)
+
+	if coin.kind == "Keystone" then
+		-- Grand 3.4-stud round Astrolabe Keystone medallion standing upright on edge
+		local outerRim = makePart(
+			"OuterRim",
+			Vector3.new(0.30, 3.4, 3.4),
+			baseCF,
+			Color3.fromRGB(232, 182, 62),
+			Enum.Material.Metal,
+			model
+		)
+		outerRim.Shape = Enum.PartType.Cylinder
+		outerRim.Reflectance = 0.35
+		outerRim.CanCollide = false
+		model.PrimaryPart = outerRim
+
+		local enamelField = makePart(
+			"CelestialField",
+			Vector3.new(0.36, 2.62, 2.62),
+			baseCF,
+			Color3.fromRGB(96, 218, 255),
+			Enum.Material.Glass,
+			model
+		)
+		enamelField.Shape = Enum.PartType.Cylinder
+		enamelField.CanCollide = false
+
+		local innerGold = makePart(
+			"InnerMedallion",
+			Vector3.new(0.42, 1.84, 1.84),
+			baseCF,
+			Color3.fromRGB(255, 220, 92),
+			Enum.Material.Foil,
+			model
+		)
+		innerGold.Shape = Enum.PartType.Cylinder
+		innerGold.CanCollide = false
+
+		local starA = makePart(
+			"StarReliefA",
+			Vector3.new(0.48, 2.0, 0.26),
+			baseCF * CFrame.Angles(math.rad(45), 0, 0),
+			Color3.fromRGB(255, 246, 185),
+			Enum.Material.Neon,
+			model
+		)
+		starA.CanCollide = false
+
+		local starB = makePart(
+			"StarReliefB",
+			Vector3.new(0.48, 2.0, 0.26),
+			baseCF * CFrame.Angles(math.rad(-45), 0, 0),
+			Color3.fromRGB(255, 246, 185),
+			Enum.Material.Neon,
+			model
+		)
+		starB.CanCollide = false
+
+		local gem = makePart(
+			"CenterGem",
+			Vector3.new(0.66, 0.66, 0.66),
+			baseCF,
+			Color3.fromRGB(135, 246, 255),
+			Enum.Material.Neon,
+			model
+		)
+		gem.Shape = Enum.PartType.Ball
+		gem.CanCollide = false
+
+		local glow = Instance.new("PointLight")
+		glow.Color = Color3.fromRGB(255, 224, 128)
+		glow.Brightness = 1.1
+		glow.Range = 14
+		glow.Shadows = false
+		glow.Parent = outerRim
+	else
+		-- Classic 2.45-stud round minted gold coin standing upright on edge with embossed Escher crest
+		local outerRim = makePart(
+			"OuterRim",
+			Vector3.new(0.24, 2.45, 2.45),
+			baseCF,
+			Color3.fromRGB(224, 168, 42),
+			Enum.Material.Metal,
+			model
+		)
+		outerRim.Shape = Enum.PartType.Cylinder
+		outerRim.Reflectance = 0.30
+		outerRim.CanCollide = false
+		model.PrimaryPart = outerRim
+
+		local coinFace = makePart(
+			"CoinField",
+			Vector3.new(0.30, 1.88, 1.88),
+			baseCF,
+			Color3.fromRGB(255, 214, 78),
+			Enum.Material.Foil,
+			model
+		)
+		coinFace.Shape = Enum.PartType.Cylinder
+		coinFace.CanCollide = false
+
+		local diamondStamp = makePart(
+			"DiamondStamp",
+			Vector3.new(0.34, 0.92, 0.92),
+			baseCF * CFrame.Angles(math.rad(45), 0, 0),
+			Color3.fromRGB(172, 118, 28),
+			Enum.Material.Metal,
+			model
+		)
+		diamondStamp.CanCollide = false
+
+		local crestV = makePart(
+			"MintCrestV",
+			Vector3.new(0.39, 1.12, 0.20),
+			baseCF,
+			Color3.fromRGB(255, 244, 172),
+			Enum.Material.Neon,
+			model
+		)
+		crestV.CanCollide = false
+
+		local crestH = makePart(
+			"MintCrestH",
+			Vector3.new(0.39, 0.20, 0.64),
+			baseCF,
+			Color3.fromRGB(255, 244, 172),
+			Enum.Material.Neon,
+			model
+		)
+		crestH.CanCollide = false
+	end
+
+	model.Parent = parent
+	return model
+end
+
 local function rampPairKey(a: UnitAxis, b: UnitAxis): string
 	return if a < b then `{a}:{b}` else `{b}:{a}`
 end
@@ -599,28 +746,9 @@ function WorldBuilder.buildWorld(world: GeneratedWorld): Folder
 		end
 	end
 
-	-- 6. Spawn Collectible Trail & Keystone Coins (worldPos already includes exact surface hover height)
+	-- 6. Spawn Collectible Round Upright Trail & Keystone Coins
 	for _, coin in world.coins do
-		local upVec = GravityMath.scale(GravityMath.axisToVec3(coin.downAxis), -1)
-		local orthos = GravityMath.getOrthogonalAxes(coin.downAxis)
-		local basis = GravityMath.basisFromUpAndForward(upVec, GravityMath.axisToVec3(orthos[1]))
-		local isKeystone = coin.kind == "Keystone"
-		local size = if isKeystone then Vector3.new(2.4, 2.4, 2.4) else Vector3.new(1.6, 0.38, 1.6)
-		local color = if isKeystone
-			then Color3.fromRGB(255, 214, 92)
-			else Color3.fromRGB(232, 184, 72)
-
-		local part = makePart(
-			`Coin_{coin.id}`,
-			size,
-			RobloxAdapter.toCFrame(coin.worldPos, basis),
-			color,
-			Enum.Material.Neon,
-			coinsFolder
-		)
-		part.CanCollide = false
-		part:SetAttribute("CoinId", coin.id)
-		part:SetAttribute("CoinKind", coin.kind)
+		buildDetailedCoinModel(coin, coinsFolder)
 	end
 
 	-- 7. Spawn Sundial Banking Shrines
@@ -744,7 +872,12 @@ function WorldBuilder.buildWorld(world: GeneratedWorld): Folder
 	return rootFolder
 end
 
-function WorldBuilder.spawnPolarityCurtain(curtainId: number, worldPos: Vec3, forcedDown: UnitAxis)
+function WorldBuilder.spawnPolarityCurtain(
+	curtainId: number,
+	worldPos: Vec3,
+	forcedDown: UnitAxis,
+	ownerDown: UnitAxis?
+)
 	local worldFolder = Workspace:FindFirstChild("EscherWorld")
 	if not worldFolder then
 		return
@@ -753,16 +886,106 @@ function WorldBuilder.spawnPolarityCurtain(curtainId: number, worldPos: Vec3, fo
 	if not curtainsFolder then
 		return
 	end
-	local curtain = makePart(
-		`PolarityCurtain_{curtainId}`,
-		Vector3.new(7.0, 7.0, 0.6),
-		CFrame.new(RobloxAdapter.toVector3(worldPos)),
+
+	local floorAxis: UnitAxis = if ownerDown ~= nil then ownerDown else "NegY"
+	local upVec = GravityMath.scale(GravityMath.axisToVec3(floorAxis), -1)
+	local orthos = GravityMath.getOrthogonalAxes(floorAxis)
+	local basis = GravityMath.basisFromUpAndForward(upVec, GravityMath.axisToVec3(orthos[1]))
+	local centerPos = GravityMath.add(worldPos, GravityMath.scale(upVec, 3.8))
+	local baseCF = RobloxAdapter.toCFrame(centerPos, basis)
+
+	local snareModel = Instance.new("Model")
+	snareModel.Name = `PolarityCurtain_{curtainId}`
+	snareModel:SetAttribute("CurtainId", curtainId)
+
+	local field = makePart(
+		"PolarityField",
+		Vector3.new(7.4, 7.6, 0.55),
+		baseCF,
 		RobloxAdapter.axisAccentColor(forcedDown),
 		Enum.Material.ForceField,
-		curtainsFolder
+		snareModel
 	)
-	curtain.CanCollide = false
-	curtain:SetAttribute("CurtainId", curtainId)
+	field.CanCollide = false
+	snareModel.PrimaryPart = field
+
+	local postL = makePart(
+		"BrassPostL",
+		Vector3.new(0.55, 7.8, 0.75),
+		baseCF * CFrame.new(-3.7, 0, 0),
+		Color3.fromRGB(218, 178, 86),
+		Enum.Material.Metal,
+		snareModel
+	)
+	postL.CanCollide = false
+
+	local postR = makePart(
+		"BrassPostR",
+		Vector3.new(0.55, 7.8, 0.75),
+		baseCF * CFrame.new(3.7, 0, 0),
+		Color3.fromRGB(218, 178, 86),
+		Enum.Material.Metal,
+		snareModel
+	)
+	postR.CanCollide = false
+
+	local lintel = makePart(
+		"DirectionLintel",
+		Vector3.new(8.0, 0.65, 0.85),
+		baseCF * CFrame.new(0, 3.9, 0),
+		RobloxAdapter.axisAccentColor(forcedDown),
+		Enum.Material.Neon,
+		snareModel
+	)
+	lintel.CanCollide = false
+
+	snareModel.Parent = curtainsFolder
+end
+
+function WorldBuilder.spawnDecoyBell(worldPos: Vec3, downAxis: UnitAxis)
+	local worldFolder = Workspace:FindFirstChild("EscherWorld")
+	if not worldFolder then
+		return
+	end
+	local curtainsFolder = worldFolder:FindFirstChild("Curtains")
+	if not curtainsFolder then
+		return
+	end
+
+	local upVec = GravityMath.scale(GravityMath.axisToVec3(downAxis), -1)
+	local orthos = GravityMath.getOrthogonalAxes(downAxis)
+	local basis = GravityMath.basisFromUpAndForward(upVec, GravityMath.axisToVec3(orthos[1]))
+	local bellPos = GravityMath.add(worldPos, GravityMath.scale(upVec, 1.4))
+	local baseCF = RobloxAdapter.toCFrame(bellPos, basis)
+
+	local bellModel = Instance.new("Model")
+	bellModel.Name = "DecoyChimeBell"
+
+	local dome = makePart(
+		"BellDome",
+		Vector3.new(1.8, 1.8, 1.8),
+		baseCF,
+		Color3.fromRGB(232, 186, 74),
+		Enum.Material.Metal,
+		bellModel
+	)
+	dome.Shape = Enum.PartType.Ball
+	dome.CanCollide = false
+	bellModel.PrimaryPart = dome
+
+	local resonator = makePart(
+		"ResonatorRing",
+		Vector3.new(0.28, 2.6, 2.6),
+		baseCF * CFrame.Angles(0, 0, math.rad(90)),
+		Color3.fromRGB(125, 232, 255),
+		Enum.Material.Neon,
+		bellModel
+	)
+	resonator.Shape = Enum.PartType.Cylinder
+	resonator.CanCollide = false
+
+	bellModel.Parent = curtainsFolder
+	Debris:AddItem(bellModel, 6.0)
 end
 
 return WorldBuilder

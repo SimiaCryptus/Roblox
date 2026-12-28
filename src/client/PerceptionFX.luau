@@ -47,6 +47,7 @@ function PerceptionFX.new(): PerceptionController
 	local ripples: { ActiveRipple } = {}
 	local footprints: { ActiveFootprint } = {}
 	local entityRings: { [Model]: Part } = {}
+	local coinBasePivots: { [Model]: CFrame } = {}
 	local lastSprintPulse: { [Model]: number } = {}
 	local lastShimmerPulse: { [Model]: number } = {}
 	local connections: { RBXScriptConnection } = {}
@@ -235,6 +236,11 @@ function PerceptionFX.new(): PerceptionController
 							elseif kind == "ShrineBankPing" then
 								soundId = "rbxasset://sounds/button.wav"
 								pitch = 1.10
+							elseif kind == "EchoPulse" then
+								color = Color3.fromRGB(255, 138, 72)
+								radius = 34.0
+								soundId = "rbxasset://sounds/electronicpingshort.wav"
+								pitch = 0.86
 							elseif kind == "TagEvent" then
 								color = Color3.fromRGB(255, 78, 78)
 								radius = 26.0
@@ -297,12 +303,35 @@ function PerceptionFX.new(): PerceptionController
 						end
 					end
 
-					-- 3. Spin collectible coins around their local gravity Up axis
+					-- 3. Spin round collectible coins upright on edge around their local gravity Up axis
 					local coinsFolder = worldFolder:FindFirstChild("Coins")
 					if coinsFolder then
-						for _, coinPart in coinsFolder:GetChildren() do
-							if coinPart:IsA("BasePart") and coinPart.Transparency < 0.9 then
-								coinPart.CFrame = coinPart.CFrame * CFrame.Angles(0, dt * 2.4, 0)
+						local liveCoins: { [Model]: boolean } = {}
+						for _, coinInst in coinsFolder:GetChildren() do
+							if coinInst:IsA("Model") then
+								liveCoins[coinInst] = true
+								local basePivot = coinBasePivots[coinInst]
+								if basePivot == nil then
+									basePivot = coinInst:GetPivot()
+									coinBasePivots[coinInst] = basePivot
+								end
+								local cidAttr = coinInst:GetAttribute("CoinId")
+								local phase = (if typeof(cidAttr) == "number" then cidAttr else 0)
+									* 0.73
+								local spinAngle = clock * 2.65 + phase
+								local bobOffset = math.sin(clock * 3.1 + phase) * 0.22
+								coinInst:PivotTo(
+									basePivot
+										* CFrame.new(0, bobOffset, 0)
+										* CFrame.Angles(0, spinAngle, 0)
+								)
+							elseif coinInst:IsA("BasePart") and coinInst.Transparency < 0.9 then
+								coinInst.CFrame = coinInst.CFrame * CFrame.Angles(0, dt * 2.4, 0)
+							end
+						end
+						for cachedCoin in coinBasePivots do
+							if not liveCoins[cachedCoin] then
+								coinBasePivots[cachedCoin] = nil
 							end
 						end
 					end

@@ -14,8 +14,8 @@ See [`GAME_DESIGN.md`](./GAME_DESIGN.md) for the complete spatial, procedural, a
 | `Space` | Jump along local `Up` (press mid-air near an orthogonal wall to trigger **Gravity Leap**) |
 | `Q` or `F` | **Gravity Leap** (`4.0s` cooldown — claim an adjacent orthogonal walkable surface as `Down`) |
 | `C` or `Left Ctrl` | Toggle silent crouch |
-| `1` / `2` | Spend `3` unbanked coins for **Decoy Chime** (`1`) or **Polarity Curtain** doorway trap (`2`) |
-| `H` | Show / hide quick tutorial overlay |
+| `1` + `Left Click` | Equip & activate mode-specific ability in Roblox's canonical hotbar (`Decoy Chime`, `Polarity Snare`, `Echo Pulse`, `Crown Sense`) |
+| `M` | Open / close the **Game Modes & Rules** popout menu (mode descriptions, mode switching, new seed, camera comfort) |
 
 ## Game Modes
 
