@@ -162,6 +162,10 @@ local function buildEditableMeshTemplate(mesh: MeshBuffer): (MeshPart?, Vector3)
 		"[GyroidRenderer] EditableMesh unavailable, falling back to WedgePart triangles:",
 		resultPart
 	)
+	warn(
+		"[GyroidRenderer] EditableMesh unavailable, falling back to WedgePart triangles:",
+		resultPart
+	)
 	return nil, Vector3.zero
 end
 

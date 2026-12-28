@@ -8,6 +8,7 @@ local Workspace = game:GetService("Workspace")
 
 local GyroidConfig = require(ReplicatedStorage.Shared.GyroidConfig)
 local MomentumRules = require(ReplicatedStorage.Shared.MomentumRules)
+local SnapshotCodec = require(ReplicatedStorage.Shared.SnapshotCodec)
 local SurfaceController = require(ReplicatedStorage.Shared.SurfaceController)
 local TrackGenerator = require(ReplicatedStorage.Shared.TrackGenerator)
 local Types = require(ReplicatedStorage.Shared.Types)
@@ -298,74 +299,60 @@ gameEventRemote.OnClientEvent:Connect(function(payload: any)
 	end
 end)
 
-worldSnapshotRemote.OnClientEvent:Connect(function(snapshot: any)
-	if type(snapshot) ~= "table" then
+worldSnapshotRemote.OnClientEvent:Connect(function(rawBuf: unknown)
+	if type(rawBuf) ~= "buffer" then
 		return
 	end
 
-	currentPhase = snapshot.phase or currentPhase
-	currentPhaseTimer = snapshot.phaseTimer or currentPhaseTimer
-	elapsedRoundTime = snapshot.elapsedRoundTime or elapsedRoundTime
+	local snapshot = SnapshotCodec.decode(rawBuf)
+	currentPhase = snapshot.phase
+	currentPhaseTimer = snapshot.phaseTimer
+	elapsedRoundTime = snapshot.elapsedRoundTime
 
 	if snapshot.mutatorId ~= currentMutatorId or snapshot.trackSeed ~= currentTrackSeed then
 		applyRoundConfiguration(snapshot.mutatorId, snapshot.trackSeed, nil, nil, elapsedRoundTime)
 	end
 
-	local inactiveMap: { [number]: boolean } = {}
-	if type(snapshot.inactiveCoins) == "table" then
-		for _, id in snapshot.inactiveCoins do
-			inactiveMap[id] = true
-		end
-	end
-	trackVisuals:setCoinsActive(inactiveMap)
+	trackVisuals:setCoinsActive(snapshot.inactiveCoins)
+	remoteReplicator:applySnapshot(snapshot.participants, localId)
 
-	if type(snapshot.participants) == "table" then
-		remoteReplicator:applySnapshot(snapshot.participants, localId)
-
-		local rows: { HudController.HudLeaderboardEntry } = {}
-		for _, pkt in snapshot.participants do
-			table.insert(rows, {
-				id = pkt.id,
-				name = pkt.name,
-				role = pkt.role,
-				score = pkt.score,
-				mult = pkt.mult,
-			})
-			if pkt.id == localId then
-				local prevStreak = localStreakCount
-				localRole = pkt.role
-				localScore = pkt.score
-				localStreakCount = pkt.streak or localStreakCount
-				localMultiplier = pkt.mult
-				localJackpot = pkt.jackpot
-				localImmune = pkt.immune
-				localMotion.speedCapBonus = MomentumRules.speedBonusForStreak(
-					math.round(
-						(localMultiplier - 1)
-							/ math.max(0.01, GyroidConfig.MaxMultiplier - 1)
-							* GyroidConfig.MaxStreakCoins
-					)
-				)
-				if localStreakCount > prevStreak then
-					trackVisuals:playCoinChime(localStreakCount)
-				end
+	local rows: { HudController.HudLeaderboardEntry } = {}
+	for _, pkt in snapshot.participants do
+		table.insert(rows, {
+			id = pkt.id,
+			name = pkt.name,
+			role = pkt.role,
+			score = pkt.score,
+			mult = pkt.mult,
+		})
+		if pkt.id == localId then
+			local prevStreak = localStreakCount
+			localRole = pkt.role
+			localScore = pkt.score
+			localStreakCount = pkt.streak
+			localMultiplier = pkt.mult
+			localJackpot = pkt.jackpot
+			localImmune = pkt.immune
+			localMotion.speedCapBonus = MomentumRules.speedBonusForStreak(localStreakCount)
+			if localStreakCount > prevStreak then
+				trackVisuals:playCoinChime(localStreakCount)
 			end
 		end
-
-		table.sort(
-			rows,
-			function(
-				a: HudController.HudLeaderboardEntry,
-				b: HudController.HudLeaderboardEntry
-			): boolean
-				if a.score ~= b.score then
-					return a.score > b.score
-				end
-				return a.id < b.id
-			end
-		)
-		leaderboardCache = rows
 	end
+
+	table.sort(
+		rows,
+		function(
+			a: HudController.HudLeaderboardEntry,
+			b: HudController.HudLeaderboardEntry
+		): boolean
+			if a.score ~= b.score then
+				return a.score > b.score
+			end
+			return a.id < b.id
+		end
+	)
+	leaderboardCache = rows
 end)
 
 local replicationSendAccumulator = 0

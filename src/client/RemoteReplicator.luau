@@ -5,6 +5,7 @@ local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local GyroidField = require(ReplicatedStorage.Shared.GyroidField)
 local ParallelFrame = require(ReplicatedStorage.Shared.ParallelFrame)
+local SnapshotCodec = require(ReplicatedStorage.Shared.SnapshotCodec)
 local Types = require(ReplicatedStorage.Shared.Types)
 local Vec3 = require(ReplicatedStorage.Shared.Vec3)
 
@@ -15,22 +16,7 @@ type Role = Types.Role
 type FieldParams = Types.FieldParams
 type TangentFrame = Types.TangentFrame
 
-export type ReplicatedParticipantPacket = {
-	id: string,
-	name: string,
-	isBot: boolean,
-	role: Role,
-	score: number,
-	streak: number,
-	mult: number,
-	jackpot: number,
-	immune: boolean,
-	grounded: boolean,
-	pos: Vector3,
-	vel: Vector3,
-	up: Vector3,
-	fwd: Vector3,
-}
+export type ReplicatedParticipantPacket = SnapshotCodec.CodecParticipant
 
 type RemoteEntry = {
 	rig: AvatarRig.AvatarRigHandle,
@@ -70,10 +56,6 @@ export type RemoteReplicatorHandle = {
 
 local RemoteReplicator = {}
 
-local function fromVector3(v: Vector3): Vec3
-	return { x = v.X, y = v.Y, z = v.Z }
-end
-
 function RemoteReplicator.new(): RemoteReplicatorHandle
 	local folder = Instance.new("Folder")
 	folder.Name = "GyroidRemoteRunners"
@@ -90,10 +72,9 @@ function RemoteReplicator.new(): RemoteReplicatorHandle
 		for _, pkt in packets do
 			if pkt.id ~= localId then
 				seen[pkt.id] = true
-				local pktPos = fromVector3(pkt.pos)
-				local pktVel = fromVector3(pkt.vel)
-				local pktFrame =
-					ParallelFrame.fromUpAndHint(fromVector3(pkt.up), fromVector3(pkt.fwd))
+				local pktPos = pkt.pos
+				local pktVel = pkt.vel
+				local pktFrame = ParallelFrame.fromUpAndHint(pkt.up, pkt.fwd)
 
 				local entry = entries[pkt.id]
 				if entry == nil then

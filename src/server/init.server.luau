@@ -6,6 +6,7 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local GyroidConfig = require(ReplicatedStorage.Shared.GyroidConfig)
+local SnapshotCodec = require(ReplicatedStorage.Shared.SnapshotCodec)
 local TagGameState = require(ReplicatedStorage.Shared.TagGameState)
 local Types = require(ReplicatedStorage.Shared.Types)
 
@@ -191,14 +192,14 @@ RunService.Heartbeat:Connect(function(dt: number)
 	if snapshotAccumulator >= snapshotInterval then
 		snapshotAccumulator %= snapshotInterval
 
-		local inactiveCoins: { number } = {}
+		local inactiveCoins: { [number]: boolean } = {}
 		for _, coin in session.track.coins do
 			if not coin.active then
-				table.insert(inactiveCoins, coin.id)
+				inactiveCoins[coin.id] = true
 			end
 		end
 
-		local packets = table.create(#session.participantOrder)
+		local packets: { SnapshotCodec.CodecParticipant } = {}
 		for _, id in session.participantOrder do
 			local p = session.participants[id]
 			if p ~= nil then
@@ -213,22 +214,25 @@ RunService.Heartbeat:Connect(function(dt: number)
 					jackpot = p.jackpot,
 					immune = p.tagImmunityTimer > 0,
 					grounded = p.motion.grounded,
-					pos = toVector3(p.motion.pos),
-					vel = toVector3(p.motion.vel),
-					up = toVector3(p.motion.frame.up),
-					fwd = toVector3(p.motion.frame.forward),
+					pos = p.motion.pos,
+					vel = p.motion.vel,
+					up = p.motion.frame.up,
+					fwd = p.motion.frame.forward,
 				})
 			end
 		end
 
-		worldSnapshotRemote:FireAllClients({
+		local packedBuffer = SnapshotCodec.encode({
 			phase = session.phase,
+			mutatorId = session.mutatorId,
 			phaseTimer = session.phaseTimer,
 			elapsedRoundTime = session.elapsedRoundTime,
-			mutatorId = session.mutatorId,
 			trackSeed = session.trackSeed,
+			totalCoins = #session.track.coins,
 			inactiveCoins = inactiveCoins,
 			participants = packets,
 		})
+
+		worldSnapshotRemote:FireAllClients(packedBuffer)
 	end
 end)

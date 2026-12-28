@@ -3,6 +3,7 @@
 local process = require("@lune/process")
 local GyroidMathTests = require("./GyroidMath.spec")
 local MutatorTests = require("./Mutators.spec")
+local SnapshotCodecTests = require("./SnapshotCodec.spec")
 local SurfaceControllerTests = require("./SurfaceController.spec")
 local TagGameStateTests = require("./TagGameState.spec")
 local TrackAndStreakTests = require("./TrackAndStreak.spec")
@@ -18,6 +19,7 @@ local suites: { { TestCase } } = {
 	TrackAndStreakTests,
 	TagGameStateTests,
 	MutatorTests,
+	SnapshotCodecTests,
 }
 
 local passed = 0
