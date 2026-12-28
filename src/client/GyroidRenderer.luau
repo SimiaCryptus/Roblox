@@ -32,6 +32,7 @@ export type GyroidRendererHandle = {
 type CanonicalTemplate = {
 	isMeshPart: boolean,
 	meshPart: MeshPart?,
+	fixedMesh: EditableMesh?,
 	centerOffset: Vector3,
 	fallbackModel: Model?,
 }
@@ -115,21 +116,30 @@ local function addTriangleWedges(
 	end
 end
 
-local function buildEditableMeshTemplate(mesh: MeshBuffer): (MeshPart?, Vector3)
+local function buildEditableMeshTemplate(mesh: MeshBuffer): (MeshPart?, EditableMesh?, Vector3)
 	if #mesh.triangles < 3 then
-		return nil, Vector3.zero
+		return nil, nil, Vector3.zero
 	end
 
-	local ok, resultPart, centerVec = pcall(function()
-		local em = AssetService:CreateEditableMesh()
+	local tempMutable: EditableMesh? = nil
+	local tempFixed: EditableMesh? = nil
+
+	local ok, resultPart, resultFixed, centerVec = pcall(function()
+		local em: EditableMesh? = AssetService:CreateEditableMesh()
+		if em == nil then
+			error("AssetService:CreateEditableMesh() returned nil (EditableMesh budget exhausted)")
+		end
+		local mutable = em :: EditableMesh
+		tempMutable = mutable
+
 		local vertexIds = table.create(#mesh.vertices, 0)
 		local normalIds = table.create(#mesh.normals, 0)
 		local colorIds = table.create(#mesh.colors, 0)
 
 		for i = 1, #mesh.vertices do
-			vertexIds[i] = em:AddVertex(toVector3(mesh.vertices[i]))
-			normalIds[i] = em:AddNormal(toVector3(mesh.normals[i]))
-			colorIds[i] = em:AddColor(toColor3(mesh.colors[i]), 1)
+			vertexIds[i] = mutable:AddVertex(toVector3(mesh.vertices[i]))
+			normalIds[i] = mutable:AddNormal(toVector3(mesh.normals[i]))
+			colorIds[i] = mutable:AddColor(toColor3(mesh.colors[i]), 1)
 		end
 
 		local triCount = #mesh.triangles // 3
@@ -138,13 +148,28 @@ local function buildEditableMeshTemplate(mesh: MeshBuffer): (MeshPart?, Vector3)
 			local i0 = mesh.triangles[base + 1]
 			local i1 = mesh.triangles[base + 2]
 			local i2 = mesh.triangles[base + 3]
-			local faceId = em:AddTriangle(vertexIds[i0], vertexIds[i1], vertexIds[i2])
-			em:SetFaceNormals(faceId, { normalIds[i0], normalIds[i1], normalIds[i2] })
-			em:SetFaceColors(faceId, { colorIds[i0], colorIds[i1], colorIds[i2] })
+			local faceId = mutable:AddTriangle(vertexIds[i0], vertexIds[i1], vertexIds[i2])
+			mutable:SetFaceNormals(faceId, { normalIds[i0], normalIds[i1], normalIds[i2] })
+			mutable:SetFaceColors(faceId, { colorIds[i0], colorIds[i1], colorIds[i2] })
 		end
 
-		local center = em:GetCenter()
-		local meshPart = AssetService:CreateMeshPartAsync(Content.fromObject(em))
+		local center = mutable:GetCenter()
+
+		-- Freeze into a compact FixedSize EditableMesh and immediately destroy the heavy unbounded builder
+		local fixed: EditableMesh? =
+			AssetService:CreateEditableMeshAsync(Content.fromObject(mutable), { FixedSize = true })
+		mutable:Destroy()
+		tempMutable = nil
+
+		if fixed == nil then
+			error("AssetService:CreateEditableMeshAsync({ FixedSize = true }) returned nil")
+		end
+		local frozen = fixed :: EditableMesh
+		tempFixed = frozen
+
+		local meshPart = AssetService:CreateMeshPartAsync(Content.fromObject(frozen), {
+			CollisionFidelity = Enum.CollisionFidelity.Box,
+		})
 		meshPart.Anchored = true
 		meshPart.CanCollide = false
 		meshPart.CanTouch = false
@@ -152,21 +177,25 @@ local function buildEditableMeshTemplate(mesh: MeshBuffer): (MeshPart?, Vector3)
 		meshPart.CastShadow = true
 		meshPart.Material = Enum.Material.SmoothPlastic
 		meshPart.Reflectance = 0.08
-		return meshPart, center
+		return meshPart, frozen, center
 	end)
 
+	if tempMutable ~= nil then
+		(tempMutable :: EditableMesh):Destroy()
+	end
+
 	if ok and resultPart ~= nil then
-		return resultPart, centerVec
+		return resultPart, resultFixed, centerVec
+	end
+
+	if tempFixed ~= nil then
+		(tempFixed :: EditableMesh):Destroy()
 	end
 	warn(
 		"[GyroidRenderer] EditableMesh unavailable, falling back to WedgePart triangles:",
 		resultPart
 	)
-	warn(
-		"[GyroidRenderer] EditableMesh unavailable, falling back to WedgePart triangles:",
-		resultPart
-	)
-	return nil, Vector3.zero
+	return nil, nil, Vector3.zero
 end
 
 local function buildFallbackTemplate(mesh: MeshBuffer): Model
@@ -244,6 +273,9 @@ function GyroidRenderer.new(initialParams: FieldParams): GyroidRendererHandle
 	local chunkSize = torusSize / chunksPerAxis
 
 	local templates: { [string]: CanonicalTemplate } = {}
+	local activeUniqueX = 1
+	local activeUniqueY = 1
+	local activeUniqueZ = 1
 	local activeClones: { Instance } = {}
 	local currentCenterCellX: number? = nil
 	local currentCenterCellY: number? = nil
@@ -252,10 +284,17 @@ function GyroidRenderer.new(initialParams: FieldParams): GyroidRendererHandle
 	local asyncRebuildBusy = false
 	local destroyed = false
 
+	local function uniqueCountsForParams(params: FieldParams): (number, number, number)
+		local ux = if params.harmonicsX % chunksPerAxis == 0 then 1 else chunksPerAxis
+		local uy = if params.harmonicsY % chunksPerAxis == 0 then 1 else chunksPerAxis
+		local uz = if params.harmonicsZ % chunksPerAxis == 0 then 1 else chunksPerAxis
+		return ux, uy, uz
+	end
+
 	local function templateKey(ix: number, iy: number, iz: number): string
-		local cx = ix % chunksPerAxis
-		local cy = iy % chunksPerAxis
-		local cz = iz % chunksPerAxis
+		local cx = ix % activeUniqueX
+		local cy = iy % activeUniqueY
+		local cz = iz % activeUniqueZ
 		return `{cx},{cy},{cz}`
 	end
 
@@ -270,6 +309,9 @@ function GyroidRenderer.new(initialParams: FieldParams): GyroidRendererHandle
 		for _, tpl in map do
 			if tpl.meshPart then
 				tpl.meshPart:Destroy()
+			end
+			if tpl.fixedMesh then
+				tpl.fixedMesh:Destroy()
 			end
 			if tpl.fallbackModel then
 				tpl.fallbackModel:Destroy()
@@ -322,14 +364,18 @@ function GyroidRenderer.new(initialParams: FieldParams): GyroidRendererHandle
 		end
 	end
 
-	local function generateTemplateMap(params: FieldParams): { [string]: CanonicalTemplate }
+	local function generateTemplateMap(
+		params: FieldParams
+	): ({ [string]: CanonicalTemplate }, number, number, number)
 		local targetChunkSize = params.torusSize / chunksPerAxis
+		local ux, uy, uz = uniqueCountsForParams(params)
 		local newTemplates: { [string]: CanonicalTemplate } = {}
 		local useEditableMesh = true
 
-		for cz = 0, chunksPerAxis - 1 do
-			for cy = 0, chunksPerAxis - 1 do
-				for cx = 0, chunksPerAxis - 1 do
+		-- Only build unique periodic cells (1 mesh for symmetric 2x2x2 harmonics, 2 meshes for Cathedral!)
+		for cz = 0, uz - 1 do
+			for cy = 0, uy - 1 do
+				for cx = 0, ux - 1 do
 					local minCorner: Vec3 = {
 						x = cx * targetChunkSize,
 						y = cy * targetChunkSize,
@@ -343,11 +389,12 @@ function GyroidRenderer.new(initialParams: FieldParams): GyroidRendererHandle
 
 					local key = `{cx},{cy},{cz}`
 					if useEditableMesh then
-						local mp, centerOffset = buildEditableMeshTemplate(meshBuf)
+						local mp, frozenMesh, centerOffset = buildEditableMeshTemplate(meshBuf)
 						if mp ~= nil then
 							newTemplates[key] = {
 								isMeshPart = true,
 								meshPart = mp,
+								fixedMesh = frozenMesh,
 								centerOffset = centerOffset,
 								fallbackModel = nil,
 							}
@@ -362,6 +409,7 @@ function GyroidRenderer.new(initialParams: FieldParams): GyroidRendererHandle
 							newTemplates[key] = {
 								isMeshPart = false,
 								meshPart = nil,
+								fixedMesh = nil,
 								centerOffset = Vector3.zero,
 								fallbackModel = buildFallbackTemplate(coarseBuf),
 							}
@@ -370,6 +418,7 @@ function GyroidRenderer.new(initialParams: FieldParams): GyroidRendererHandle
 						newTemplates[key] = {
 							isMeshPart = false,
 							meshPart = nil,
+							fixedMesh = nil,
 							centerOffset = Vector3.zero,
 							fallbackModel = buildFallbackTemplate(meshBuf),
 						}
@@ -378,15 +427,21 @@ function GyroidRenderer.new(initialParams: FieldParams): GyroidRendererHandle
 			end
 		end
 
-		return newTemplates
+		return newTemplates, ux, uy, uz
 	end
 
 	local function commitTemplateMap(
 		newTemplates: { [string]: CanonicalTemplate },
+		ux: number,
+		uy: number,
+		uz: number,
 		params: FieldParams
 	)
 		local oldTemplates = templates
 		templates = newTemplates
+		activeUniqueX = ux
+		activeUniqueY = uy
+		activeUniqueZ = uz
 		torusSize = params.torusSize
 		chunkSize = torusSize / chunksPerAxis
 
@@ -402,12 +457,12 @@ function GyroidRenderer.new(initialParams: FieldParams): GyroidRendererHandle
 	function handle:rebuild(params: FieldParams)
 		rebuildGeneration += 1
 		local myGen = rebuildGeneration
-		local built = generateTemplateMap(params)
+		local built, ux, uy, uz = generateTemplateMap(params)
 		if destroyed or myGen ~= rebuildGeneration then
 			destroyTemplateMap(built)
 			return
 		end
-		commitTemplateMap(built, params)
+		commitTemplateMap(built, ux, uy, uz, params)
 	end
 
 	-- Non-blocking background rebuild safe to call from RenderStepped (used by Breathing Manifold)
@@ -419,13 +474,13 @@ function GyroidRenderer.new(initialParams: FieldParams): GyroidRendererHandle
 		rebuildGeneration += 1
 		local myGen = rebuildGeneration
 		task.spawn(function()
-			local built = generateTemplateMap(params)
+			local built, ux, uy, uz = generateTemplateMap(params)
 			asyncRebuildBusy = false
 			if destroyed or myGen ~= rebuildGeneration then
 				destroyTemplateMap(built)
 				return
 			end
-			commitTemplateMap(built, params)
+			commitTemplateMap(built, ux, uy, uz, params)
 		end)
 	end
 
