@@ -3,6 +3,7 @@
 local process = require("@lune/process")
 local GyroidMathTests = require("./GyroidMath.spec")
 local SurfaceControllerTests = require("./SurfaceController.spec")
+local TrackAndStreakTests = require("./TrackAndStreak.spec")
 
 type TestCase = {
 	name: string,
@@ -12,6 +13,7 @@ type TestCase = {
 local suites: { { TestCase } } = {
 	GyroidMathTests,
 	SurfaceControllerTests,
+	TrackAndStreakTests,
 }
 
 local passed = 0
