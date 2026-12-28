@@ -18,6 +18,7 @@ type MeshBuffer = Types.MeshBuffer
 
 export type GyroidRendererHandle = {
 	rebuild: (self: GyroidRendererHandle, params: FieldParams) -> (),
+	requestAsyncRebuild: (self: GyroidRendererHandle, params: FieldParams) -> (),
 	updateFocus: (
 		self: GyroidRendererHandle,
 		focusPos: Vec3,
@@ -240,6 +241,9 @@ function GyroidRenderer.new(initialParams: FieldParams): GyroidRendererHandle
 	local currentCenterCellX: number? = nil
 	local currentCenterCellY: number? = nil
 	local currentCenterCellZ: number? = nil
+	local rebuildGeneration = 0
+	local asyncRebuildBusy = false
+	local destroyed = false
 
 	local function templateKey(ix: number, iy: number, iz: number): string
 		local cx = ix % chunksPerAxis
@@ -255,8 +259,8 @@ function GyroidRenderer.new(initialParams: FieldParams): GyroidRendererHandle
 		table.clear(activeClones)
 	end
 
-	local function clearTemplates()
-		for _, tpl in templates do
+	local function destroyTemplateMap(map: { [string]: CanonicalTemplate })
+		for _, tpl in map do
 			if tpl.meshPart then
 				tpl.meshPart:Destroy()
 			end
@@ -264,7 +268,11 @@ function GyroidRenderer.new(initialParams: FieldParams): GyroidRendererHandle
 				tpl.fallbackModel:Destroy()
 			end
 		end
-		table.clear(templates)
+		table.clear(map)
+	end
+
+	local function clearTemplates()
+		destroyTemplateMap(templates)
 	end
 
 	local function populateLatticeAround(cellX: number, cellY: number, cellZ: number)
@@ -307,34 +315,30 @@ function GyroidRenderer.new(initialParams: FieldParams): GyroidRendererHandle
 		end
 	end
 
-	local handle = {} :: GyroidRendererHandle
-
-	function handle:rebuild(params: FieldParams)
-		torusSize = params.torusSize
-		chunkSize = torusSize / chunksPerAxis
-
-		clearLattice()
-		clearTemplates()
-
+	local function generateTemplateMap(params: FieldParams): { [string]: CanonicalTemplate }
+		local targetChunkSize = params.torusSize / chunksPerAxis
+		local newTemplates: { [string]: CanonicalTemplate } = {}
 		local useEditableMesh = true
+
 		for cz = 0, chunksPerAxis - 1 do
 			for cy = 0, chunksPerAxis - 1 do
 				for cx = 0, chunksPerAxis - 1 do
 					local minCorner: Vec3 = {
-						x = cx * chunkSize,
-						y = cy * chunkSize,
-						z = cz * chunkSize,
+						x = cx * targetChunkSize,
+						y = cy * targetChunkSize,
+						z = cz * targetChunkSize,
 					}
 					local subdiv = if useEditableMesh
 						then GyroidConfig.ChunkSubdivisions
 						else GyroidConfig.FallbackChunkSubdivisions
-					local meshBuf = MarchingCubes.extractChunk(minCorner, chunkSize, subdiv, params)
+					local meshBuf =
+						MarchingCubes.extractChunk(minCorner, targetChunkSize, subdiv, params)
 
 					local key = `{cx},{cy},{cz}`
 					if useEditableMesh then
 						local mp, centerOffset = buildEditableMeshTemplate(meshBuf)
 						if mp ~= nil then
-							templates[key] = {
+							newTemplates[key] = {
 								isMeshPart = true,
 								meshPart = mp,
 								centerOffset = centerOffset,
@@ -344,11 +348,11 @@ function GyroidRenderer.new(initialParams: FieldParams): GyroidRendererHandle
 							useEditableMesh = false
 							local coarseBuf = MarchingCubes.extractChunk(
 								minCorner,
-								chunkSize,
+								targetChunkSize,
 								GyroidConfig.FallbackChunkSubdivisions,
 								params
 							)
-							templates[key] = {
+							newTemplates[key] = {
 								isMeshPart = false,
 								meshPart = nil,
 								centerOffset = Vector3.zero,
@@ -356,7 +360,7 @@ function GyroidRenderer.new(initialParams: FieldParams): GyroidRendererHandle
 							}
 						end
 					else
-						templates[key] = {
+						newTemplates[key] = {
 							isMeshPart = false,
 							meshPart = nil,
 							centerOffset = Vector3.zero,
@@ -367,10 +371,55 @@ function GyroidRenderer.new(initialParams: FieldParams): GyroidRendererHandle
 			end
 		end
 
+		return newTemplates
+	end
+
+	local function commitTemplateMap(
+		newTemplates: { [string]: CanonicalTemplate },
+		params: FieldParams
+	)
+		local oldTemplates = templates
+		templates = newTemplates
+		torusSize = params.torusSize
+		chunkSize = torusSize / chunksPerAxis
+
 		local cx = currentCenterCellX or -1
 		local cy = currentCenterCellY or -1
 		local cz = currentCenterCellZ or -1
 		populateLatticeAround(cx, cy, cz)
+		destroyTemplateMap(oldTemplates)
+	end
+
+	local handle = {} :: GyroidRendererHandle
+
+	function handle:rebuild(params: FieldParams)
+		rebuildGeneration += 1
+		local myGen = rebuildGeneration
+		local built = generateTemplateMap(params)
+		if destroyed or myGen ~= rebuildGeneration then
+			destroyTemplateMap(built)
+			return
+		end
+		commitTemplateMap(built, params)
+	end
+
+	-- Non-blocking background rebuild safe to call from RenderStepped (used by Breathing Manifold)
+	function handle:requestAsyncRebuild(params: FieldParams)
+		if asyncRebuildBusy or destroyed then
+			return
+		end
+		asyncRebuildBusy = true
+		rebuildGeneration += 1
+		local myGen = rebuildGeneration
+		task.spawn(function()
+			local built = generateTemplateMap(params)
+			asyncRebuildBusy = false
+			if destroyed or myGen ~= rebuildGeneration then
+				destroyTemplateMap(built)
+				return
+			end
+			commitTemplateMap(built, params)
+		end)
 	end
 
 	function handle:updateFocus(
@@ -412,6 +461,8 @@ function GyroidRenderer.new(initialParams: FieldParams): GyroidRendererHandle
 	end
 
 	function handle:destroy()
+		destroyed = true
+		rebuildGeneration += 1
 		clearLattice()
 		clearTemplates()
 		rootFolder:Destroy()

@@ -1,6 +1,8 @@
 --!strict
 
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local GyroidConfig = require(ReplicatedStorage.Shared.GyroidConfig)
@@ -45,6 +47,7 @@ export type HudControllerHandle = {
 		accentColor: Color3,
 		duration: number?
 	) -> (),
+	bindActions: (self: HudControllerHandle, onCycleMutator: () -> (), onJump: () -> ()) -> (),
 	destroy: (self: HudControllerHandle) -> (),
 }
 
@@ -303,6 +306,52 @@ function HudController.new(): HudControllerHandle
 	controlsLabel.Text =
 		"WASD: Run  |  Space: Field Jump\nRMB / Shift / Q-E: Steer  |  M: Next Mutator"
 
+	-- Clickable Mutator Switch Pill (Studio & Solo servers) + Touch Jump Button
+	local mutatorBtn = Instance.new("TextButton")
+	mutatorBtn.Name = "CycleMutatorButton"
+	mutatorBtn.AnchorPoint = Vector2.new(1, 1)
+	mutatorBtn.Position = UDim2.new(1, -18, 1, -84)
+	mutatorBtn.Size = UDim2.fromOffset(176, 34)
+	mutatorBtn.BackgroundColor3 = PANEL_BG
+	mutatorBtn.BackgroundTransparency = 0.18
+	mutatorBtn.BorderSizePixel = 0
+	mutatorBtn.Font = Enum.Font.GothamBold
+	mutatorBtn.TextSize = 13
+	mutatorBtn.TextColor3 = GOLD_ACCENT
+	mutatorBtn.Text = "NEXT MUTATOR [M]"
+	mutatorBtn.Visible = RunService:IsStudio()
+	mutatorBtn.Parent = screenGui
+	local mutBtnCorner = Instance.new("UICorner")
+	mutBtnCorner.CornerRadius = UDim.new(0, 8)
+	mutBtnCorner.Parent = mutatorBtn
+	local mutBtnStroke = Instance.new("UIStroke")
+	mutBtnStroke.Thickness = 1.4
+	mutBtnStroke.Color = GOLD_ACCENT
+	mutBtnStroke.Transparency = 0.3
+	mutBtnStroke.Parent = mutatorBtn
+
+	local touchJumpBtn = Instance.new("TextButton")
+	touchJumpBtn.Name = "TouchJumpButton"
+	touchJumpBtn.AnchorPoint = Vector2.new(1, 1)
+	touchJumpBtn.Position = UDim2.new(1, -28, 1, -132)
+	touchJumpBtn.Size = UDim2.fromOffset(88, 88)
+	touchJumpBtn.BackgroundColor3 = PANEL_BG
+	touchJumpBtn.BackgroundTransparency = 0.2
+	touchJumpBtn.BorderSizePixel = 0
+	touchJumpBtn.Font = Enum.Font.GothamBlack
+	touchJumpBtn.TextSize = 16
+	touchJumpBtn.TextColor3 = CYAN_ACCENT
+	touchJumpBtn.Text = "JUMP"
+	touchJumpBtn.Visible = UserInputService.TouchEnabled
+	touchJumpBtn.Parent = screenGui
+	local tjCorner = Instance.new("UICorner")
+	tjCorner.CornerRadius = UDim.new(1, 0)
+	tjCorner.Parent = touchJumpBtn
+	local tjStroke = Instance.new("UIStroke")
+	tjStroke.Thickness = 2
+	tjStroke.Color = CYAN_ACCENT
+	tjStroke.Parent = touchJumpBtn
+
 	-- 6. Center Event Toast Banner (Tag steals, Mutator shifts, Podium)
 	local toastPanel = Instance.new("Frame")
 	toastPanel.Name = "ToastBanner"
@@ -333,8 +382,27 @@ function HudController.new(): HudControllerHandle
 	)
 
 	local toastRemaining = 0
+	local cycleCallback: (() -> ())? = nil
+	local jumpCallback: (() -> ())? = nil
+
+	mutatorBtn.Activated:Connect(function()
+		if cycleCallback ~= nil then
+			cycleCallback()
+		end
+	end)
+
+	touchJumpBtn.Activated:Connect(function()
+		if jumpCallback ~= nil then
+			jumpCallback()
+		end
+	end)
 
 	local handle = {} :: HudControllerHandle
+
+	function handle:bindActions(onCycleMutator: () -> (), onJump: () -> ())
+		cycleCallback = onCycleMutator
+		jumpCallback = onJump
+	end
 
 	function handle:showToast(
 		headline: string,

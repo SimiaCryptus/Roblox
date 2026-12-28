@@ -75,6 +75,12 @@ local leaderboardCache: { HudController.HudLeaderboardEntry } = {}
 
 -- Input tracking (Keyboard, Mouse, Shift-Lock toggle, and Gamepad)
 local jumpQueued = false
+
+hud:bindActions(function()
+	gameEventRemote:FireServer("CycleMutator")
+end, function()
+	jumpQueued = true
+end)
 local mouseLockToggled = false
 local rightMouseHeld = false
 local pendingMouseYaw = 0
@@ -196,7 +202,7 @@ local function applyRoundConfiguration(
 
 	if geometryChanged then
 		currentTrack = TrackGenerator.generateTrack(fieldParams, currentTrackSeed)
-		renderer:rebuild(fieldParams)
+		renderer:requestAsyncRebuild(fieldParams)
 		trackVisuals:rebuildTrack(currentTrack)
 	end
 
@@ -378,7 +384,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 		if math.abs(elapsedRoundTime - lastBreathingMeshStep) >= 1.1 then
 			lastBreathingMeshStep = elapsedRoundTime
 			TrackGenerator.reprojectTrack(currentTrack, fieldParams)
-			renderer:rebuild(fieldParams)
+			renderer:requestAsyncRebuild(fieldParams)
 		end
 	end
 
@@ -494,8 +500,9 @@ RunService.RenderStepped:Connect(function(dt: number)
 		wrappedTeleported
 	)
 
+	local currentSpeed = Vec3.mag(localMotion.vel)
 	renderer:updateFocus(localMotion.pos, localMotion.frame.up, localMotion.grounded, fieldParams)
-	trackVisuals:updateFocus(localMotion.pos, fieldParams, clampedDt)
+	trackVisuals:updateFocus(localMotion.pos, currentSpeed, fieldParams, clampedDt)
 	remoteReplicator:stepVisuals(localMotion.pos, fieldParams, clampedDt)
 	cameraController:step(
 		localMotion.pos,

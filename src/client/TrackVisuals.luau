@@ -20,7 +20,13 @@ export type TrackVisualsHandle = {
 	rebuildTrack: (self: TrackVisualsHandle, track: GeneratedTrack) -> (),
 	setCoinsActive: (self: TrackVisualsHandle, inactiveSet: { [number]: boolean }) -> (),
 	markCoinInactive: (self: TrackVisualsHandle, coinId: number) -> (),
-	updateFocus: (self: TrackVisualsHandle, focusPos: Vec3, params: FieldParams, dt: number) -> (),
+	updateFocus: (
+		self: TrackVisualsHandle,
+		focusPos: Vec3,
+		speed: number,
+		params: FieldParams,
+		dt: number
+	) -> (),
 	playCoinChime: (self: TrackVisualsHandle, streakCount: number) -> (),
 	playBoostSound: (self: TrackVisualsHandle) -> (),
 	playTagSound: (self: TrackVisualsHandle) -> (),
@@ -65,6 +71,9 @@ function TrackVisuals.new(): TrackVisualsHandle
 		makeSound("CoinChime", "rbxasset://sounds/electronicpingshort.wav", 0.38, sfxFolder)
 	local boostSfx = makeSound("BoostWhoosh", "rbxasset://sounds/swoosh.wav", 0.55, sfxFolder)
 	local tagSfx = makeSound("TagImpact", "rbxasset://sounds/victory.wav", 0.5, sfxFolder)
+	local windLoop = makeSound("SpeedWind", "rbxasset://sounds/action_falling.mp3", 0.0, sfxFolder)
+	windLoop.Looped = true
+	windLoop:Play()
 
 	local coinParts: { [number]: Part } = {}
 	local padModels: { { pad: BoostPad, base: Part, chevron1: Part, chevron2: Part } } = {}
@@ -149,7 +158,11 @@ function TrackVisuals.new(): TrackVisualsHandle
 		inactiveMap[coinId] = true
 	end
 
-	function handle:updateFocus(focusPos: Vec3, params: FieldParams, dt: number)
+	function handle:updateFocus(focusPos: Vec3, speed: number, params: FieldParams, dt: number)
+		local windRatio = math.clamp((speed - 32) / 88, 0, 1)
+		windLoop.Volume = windRatio * 0.22
+		windLoop.PlaybackSpeed = 0.8 + windRatio * 0.65
+
 		spinAngle += dt * 3.4
 		local pulse = 0.5 + 0.5 * math.sin(spinAngle * 2.2)
 		local torusSize = params.torusSize
