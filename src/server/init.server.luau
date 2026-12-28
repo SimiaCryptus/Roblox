@@ -9,14 +9,27 @@ local GyroidConfig = require(ReplicatedStorage.Shared.GyroidConfig)
 local TagGameState = require(ReplicatedStorage.Shared.TagGameState)
 local Types = require(ReplicatedStorage.Shared.Types)
 
--- Disable default humanoid spawning and void part destruction (3x3x3 toroidal lattice extends below -500 Y)
-Players.CharacterAutoLoads = false
-Workspace.FallenPartsDestroyHeight = -50000
-
 -- Remove any default Baseplate or SpawnLocation if opened in a template Studio place
-local defaultBaseplate = Workspace:FindFirstChild("Baseplate")
-if defaultBaseplate ~= nil then
-	defaultBaseplate:Destroy()
+for _, childName in { "Baseplate", "SpawnLocation" } do
+	local found = Workspace:FindFirstChild(childName)
+	if found ~= nil then
+		found:Destroy()
+	end
+end
+
+local function suppressDefaultCharacter(player: Player)
+	local function cleanupCharacter(character: Model)
+		task.defer(function()
+			if character.Parent ~= nil then
+				character:Destroy()
+			end
+		end)
+	end
+
+	player.CharacterAdded:Connect(cleanupCharacter)
+	if player.Character ~= nil then
+		cleanupCharacter(player.Character)
+	end
 end
 
 local remotesFolder = Instance.new("Folder")
@@ -79,6 +92,7 @@ local function broadcastRoundStart()
 end
 
 local function onPlayerAdded(player: Player)
+	suppressDefaultCharacter(player)
 	local pid = playerIdKey(player)
 	TagGameState.addHuman(session, pid, player.DisplayName, GyroidConfig.TargetParticipantCount)
 	gameEventRemote:FireClient(player, buildRoundInitPayload(pid))

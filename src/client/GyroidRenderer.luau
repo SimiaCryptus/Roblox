@@ -121,7 +121,7 @@ local function buildEditableMeshTemplate(mesh: MeshBuffer): (MeshPart?, Vector3)
 	end
 
 	local ok, resultPart, centerVec = pcall(function()
-		local em = AssetService:CreateEditableMesh({ FixedSize = false })
+		local em = AssetService:CreateEditableMesh()
 		local vertexIds = table.create(#mesh.vertices, 0)
 		local normalIds = table.create(#mesh.normals, 0)
 		local colorIds = table.create(#mesh.colors, 0)
@@ -150,7 +150,6 @@ local function buildEditableMeshTemplate(mesh: MeshBuffer): (MeshPart?, Vector3)
 		meshPart.CanTouch = false
 		meshPart.CanQuery = true
 		meshPart.CastShadow = true
-		meshPart.DoubleSided = true
 		meshPart.Material = Enum.Material.SmoothPlastic
 		meshPart.Reflectance = 0.08
 		return meshPart, center
@@ -159,6 +158,10 @@ local function buildEditableMeshTemplate(mesh: MeshBuffer): (MeshPart?, Vector3)
 	if ok and resultPart ~= nil then
 		return resultPart, centerVec
 	end
+	warn(
+		"[GyroidRenderer] EditableMesh unavailable, falling back to WedgePart triangles:",
+		resultPart
+	)
 	return nil, Vector3.zero
 end
 
