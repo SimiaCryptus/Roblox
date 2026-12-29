@@ -45,6 +45,7 @@ screenGui.Parent = playerGui
 
 local latestState: ServerStateSnapshot? = nil
 local localBoard: BoardState = Board.newStandard()
+local localSquaresMap: { [number]: Types.Piece? } = {}
 local selectedSquare: number? = nil
 
 local function getLocalSeatColor(state: ServerStateSnapshot): Color?
@@ -200,7 +201,7 @@ onSquareClickedBridge = function(square: number)
 		end
 	end
 
-	local clickedPiece = state.boardSquares[square]
+	local clickedPiece = localSquaresMap[square]
 	if clickedPiece ~= nil and clickedPiece.color == myColor then
 		selectedSquare = square
 		local moves = getMovesFromSquare(state, square)
@@ -265,22 +266,21 @@ serverStateEvent.OnClientEvent:Connect(function(rawState: unknown)
 	local state = rawState :: ServerStateSnapshot
 	latestState = state
 
-	-- Reconstruct localBoard from FEN + exact piece IDs and Fatigue stacks
+	-- Reconstruct localBoard from FEN + dense pieces array (immune to RemoteEvent sparse array truncation)
 	local parsed = Board.fromFEN(state.fen)
-	for sq = 1, 64 do
-		local serverPiece = state.boardSquares[sq]
-		if serverPiece ~= nil then
-			parsed.squares[sq] = {
-				id = serverPiece.id,
-				pieceType = serverPiece.pieceType,
-				color = serverPiece.color,
-				fatigue = serverPiece.fatigue,
-				hasMoved = serverPiece.hasMoved,
-			}
-		else
-			parsed.squares[sq] = nil
-		end
+	local rebuiltSquares: { [number]: Types.Piece? } = {}
+	for _, entry in state.pieces do
+		local serverPiece: Types.Piece = {
+			id = entry.piece.id,
+			pieceType = entry.piece.pieceType,
+			color = entry.piece.color,
+			fatigue = entry.piece.fatigue,
+			hasMoved = entry.piece.hasMoved,
+		}
+		rebuiltSquares[entry.square] = serverPiece
 	end
+	parsed.squares = rebuiltSquares
+	localSquaresMap = rebuiltSquares
 	localBoard = parsed
 
 	local myColor = getLocalSeatColor(state)
@@ -300,7 +300,7 @@ serverStateEvent.OnClientEvent:Connect(function(rawState: unknown)
 	end
 
 	selectedSquare = nil
-	boardView.syncPieces(state.boardSquares, checkKingSq)
+	boardView.syncPieces(localSquaresMap, checkKingSq)
 	boardView.showSelectionAndMoves(nil, {})
 	boardView.setArrows({})
 	chessHud.clearSuggestions()

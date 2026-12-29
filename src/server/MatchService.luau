@@ -20,6 +20,7 @@ local ObbyRaceTracker = require("./ObbyRaceTracker")
 type Color = Types.Color
 type Piece = Types.Piece
 type ClientActionPayload = NetProtocol.ClientActionPayload
+type PlacedPiece = NetProtocol.PlacedPiece
 type ServerStateSnapshot = NetProtocol.ServerStateSnapshot
 
 local MatchService = {}
@@ -67,17 +68,21 @@ function MatchService.start()
 	end
 
 	local function buildSnapshot(): ServerStateSnapshot
-		local squaresCopy: { [number]: Piece } = {}
+		-- Use a dense 1..N array so Roblox RemoteEvent serialization never truncates non-contiguous square indices (49..64)
+		local piecesList: { PlacedPiece } = {}
 		for sq = 1, 64 do
 			local p = ctx.board.squares[sq]
 			if p ~= nil then
-				squaresCopy[sq] = {
-					id = p.id,
-					pieceType = p.pieceType,
-					color = p.color,
-					fatigue = p.fatigue,
-					hasMoved = p.hasMoved,
-				}
+				table.insert(piecesList, {
+					square = sq,
+					piece = {
+						id = p.id,
+						pieceType = p.pieceType,
+						color = p.color,
+						fatigue = p.fatigue,
+						hasMoved = p.hasMoved,
+					},
+				})
 			end
 		end
 
@@ -103,7 +108,7 @@ function MatchService.start()
 			phase = ctx.phase,
 			handshake = HandshakeState.snapshot(ctx.handshake),
 			fen = Board.toFEN(ctx.board),
-			boardSquares = squaresCopy,
+			pieces = piecesList,
 			turn = ctx.board.turn,
 			legalMoves = if ctx.phase == "ChessTurn"
 				then MoveGen.generateLegalMoves(ctx.board, ctx.board.turn)

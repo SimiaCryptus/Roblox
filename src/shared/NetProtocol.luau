@@ -40,11 +40,16 @@ export type ClientActionPayload = {
 	courseId: string?,
 }
 
+export type PlacedPiece = {
+	square: number,
+	piece: Piece,
+}
+
 export type ServerStateSnapshot = {
 	phase: MatchPhase,
 	handshake: HandshakeSnapshot,
 	fen: string,
-	boardSquares: { [number]: Piece },
+	pieces: { PlacedPiece },
 	turn: Color,
 	legalMoves: { Move },
 	inCheckColor: Color?,

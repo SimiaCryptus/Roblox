@@ -102,33 +102,32 @@ local function createSculptedPieceModel(piece: Piece, square: number, parent: In
 	local base = makeSubPart(
 		model,
 		"Base",
-		Vector3.new(0.8, 3.2, 3.2),
-		Vector3.new(0, 0.4, 0),
+		Vector3.new(2.9, 0.55, 2.9),
+		Vector3.new(0, 0.28, 0),
 		bodyColor,
 		Enum.Material.Marble,
-		Enum.PartType.Cylinder
+		nil
 	)
-	-- Note: Roblox Cylinders align length along X, so rotate or use smooth blocks/balls cleanly:
-	base.Shape = Enum.PartType.Block
-	base.Size = Vector3.new(3.1, 0.7, 3.1)
 
 	makeSubPart(
 		model,
 		"TrimRing",
-		Vector3.new(2.6, 0.3, 2.6),
-		Vector3.new(0, 0.9, 0),
+		Vector3.new(2.4, 0.24, 2.4),
+		Vector3.new(0, 0.68, 0),
 		trimColor,
 		Enum.Material.Metal,
 		nil
 	)
 
 	local pt = piece.pieceType
+	local badgeHeight = 4.2
 	if pt == "Pawn" then
+		badgeHeight = 3.5
 		makeSubPart(
 			model,
 			"Column",
-			Vector3.new(1.6, 2.0, 1.6),
-			Vector3.new(0, 2.0, 0),
+			Vector3.new(1.4, 1.3, 1.4),
+			Vector3.new(0, 1.4, 0),
 			bodyColor,
 			Enum.Material.Marble,
 			nil
@@ -136,18 +135,19 @@ local function createSculptedPieceModel(piece: Piece, square: number, parent: In
 		makeSubPart(
 			model,
 			"Head",
-			Vector3.new(1.7, 1.7, 1.7),
-			Vector3.new(0, 3.4, 0),
+			Vector3.new(1.5, 1.5, 1.5),
+			Vector3.new(0, 2.45, 0),
 			bodyColor,
 			Enum.Material.Marble,
 			Enum.PartType.Ball
 		)
 	elseif pt == "Rook" then
+		badgeHeight = 4.1
 		makeSubPart(
 			model,
 			"Tower",
-			Vector3.new(2.2, 2.9, 2.2),
-			Vector3.new(0, 2.4, 0),
+			Vector3.new(2.0, 2.0, 2.0),
+			Vector3.new(0, 1.8, 0),
 			bodyColor,
 			Enum.Material.Marble,
 			nil
@@ -155,28 +155,29 @@ local function createSculptedPieceModel(piece: Piece, square: number, parent: In
 		makeSubPart(
 			model,
 			"Crown",
-			Vector3.new(2.7, 0.8, 2.7),
-			Vector3.new(0, 4.1, 0),
+			Vector3.new(2.5, 0.65, 2.5),
+			Vector3.new(0, 3.05, 0),
 			trimColor,
 			Enum.Material.Metal,
 			nil
 		)
 	elseif pt == "Knight" then
+		badgeHeight = 4.2
 		makeSubPart(
 			model,
 			"Neck",
-			Vector3.new(1.7, 2.8, 2.1),
-			Vector3.new(0, 2.4, 0),
+			Vector3.new(1.5, 2.0, 1.9),
+			Vector3.new(0, 1.8, 0),
 			bodyColor,
 			Enum.Material.Marble,
 			nil
 		)
-		local snoutZ = if piece.color == "White" then -0.55 else 0.55
+		local snoutZ = if piece.color == "White" then -0.5 else 0.5
 		makeSubPart(
 			model,
 			"Snout",
-			Vector3.new(1.4, 1.2, 2.2),
-			Vector3.new(0, 3.9, snoutZ),
+			Vector3.new(1.3, 1.0, 2.0),
+			Vector3.new(0, 2.95, snoutZ),
 			bodyColor,
 			Enum.Material.Marble,
 			nil
@@ -184,18 +185,19 @@ local function createSculptedPieceModel(piece: Piece, square: number, parent: In
 		makeSubPart(
 			model,
 			"Mane",
-			Vector3.new(0.6, 2.4, 0.8),
-			Vector3.new(0, 3.4, -snoutZ * 0.9),
+			Vector3.new(0.55, 1.8, 0.7),
+			Vector3.new(0, 2.55, -snoutZ * 0.85),
 			trimColor,
 			Enum.Material.Metal,
 			nil
 		)
 	elseif pt == "Bishop" then
+		badgeHeight = 4.4
 		makeSubPart(
 			model,
 			"Body",
-			Vector3.new(1.7, 3.1, 1.7),
-			Vector3.new(0, 2.5, 0),
+			Vector3.new(1.55, 2.1, 1.55),
+			Vector3.new(0, 1.85, 0),
 			bodyColor,
 			Enum.Material.Marble,
 			nil
@@ -203,8 +205,8 @@ local function createSculptedPieceModel(piece: Piece, square: number, parent: In
 		makeSubPart(
 			model,
 			"Miter",
-			Vector3.new(1.9, 1.9, 1.9),
-			Vector3.new(0, 4.3, 0),
+			Vector3.new(1.65, 1.65, 1.65),
+			Vector3.new(0, 3.15, 0),
 			bodyColor,
 			Enum.Material.Marble,
 			Enum.PartType.Ball
@@ -212,18 +214,19 @@ local function createSculptedPieceModel(piece: Piece, square: number, parent: In
 		makeSubPart(
 			model,
 			"Orb",
-			Vector3.new(0.7, 0.7, 0.7),
-			Vector3.new(0, 5.4, 0),
+			Vector3.new(0.6, 0.6, 0.6),
+			Vector3.new(0, 4.05, 0),
 			trimColor,
 			Enum.Material.Neon,
 			Enum.PartType.Ball
 		)
 	elseif pt == "Queen" then
+		badgeHeight = 4.8
 		makeSubPart(
 			model,
 			"Gown",
-			Vector3.new(1.9, 3.8, 1.9),
-			Vector3.new(0, 2.9, 0),
+			Vector3.new(1.75, 2.6, 1.75),
+			Vector3.new(0, 2.1, 0),
 			bodyColor,
 			Enum.Material.Marble,
 			nil
@@ -231,8 +234,8 @@ local function createSculptedPieceModel(piece: Piece, square: number, parent: In
 		makeSubPart(
 			model,
 			"Coronet",
-			Vector3.new(2.4, 0.7, 2.4),
-			Vector3.new(0, 5.0, 0),
+			Vector3.new(2.2, 0.55, 2.2),
+			Vector3.new(0, 3.6, 0),
 			trimColor,
 			Enum.Material.Metal,
 			nil
@@ -240,18 +243,19 @@ local function createSculptedPieceModel(piece: Piece, square: number, parent: In
 		makeSubPart(
 			model,
 			"CrownJewel",
-			Vector3.new(1.1, 1.1, 1.1),
-			Vector3.new(0, 5.7, 0),
+			Vector3.new(0.95, 0.95, 0.95),
+			Vector3.new(0, 4.15, 0),
 			Color3.fromRGB(255, 222, 98),
 			Enum.Material.Neon,
 			Enum.PartType.Ball
 		)
 	elseif pt == "King" then
+		badgeHeight = 5.1
 		makeSubPart(
 			model,
 			"Robe",
-			Vector3.new(2.1, 4.1, 2.1),
-			Vector3.new(0, 3.0, 0),
+			Vector3.new(1.9, 2.8, 1.9),
+			Vector3.new(0, 2.2, 0),
 			bodyColor,
 			Enum.Material.Marble,
 			nil
@@ -259,8 +263,8 @@ local function createSculptedPieceModel(piece: Piece, square: number, parent: In
 		makeSubPart(
 			model,
 			"CrownBand",
-			Vector3.new(2.5, 0.7, 2.5),
-			Vector3.new(0, 5.2, 0),
+			Vector3.new(2.3, 0.55, 2.3),
+			Vector3.new(0, 3.75, 0),
 			trimColor,
 			Enum.Material.Metal,
 			nil
@@ -268,8 +272,8 @@ local function createSculptedPieceModel(piece: Piece, square: number, parent: In
 		makeSubPart(
 			model,
 			"CrossV",
-			Vector3.new(0.5, 1.6, 0.5),
-			Vector3.new(0, 6.2, 0),
+			Vector3.new(0.45, 1.25, 0.45),
+			Vector3.new(0, 4.55, 0),
 			Color3.fromRGB(255, 224, 108),
 			Enum.Material.Neon,
 			nil
@@ -277,8 +281,8 @@ local function createSculptedPieceModel(piece: Piece, square: number, parent: In
 		makeSubPart(
 			model,
 			"CrossH",
-			Vector3.new(1.3, 0.5, 0.5),
-			Vector3.new(0, 6.3, 0),
+			Vector3.new(1.1, 0.42, 0.45),
+			Vector3.new(0, 4.62, 0),
 			Color3.fromRGB(255, 224, 108),
 			Enum.Material.Neon,
 			nil
@@ -288,8 +292,8 @@ local function createSculptedPieceModel(piece: Piece, square: number, parent: In
 	-- Floating class & fatigue badge
 	local billboard = Instance.new("BillboardGui")
 	billboard.Name = "PieceBadge"
-	billboard.Size = UDim2.fromOffset(64, 24)
-	billboard.StudsOffset = Vector3.new(0, 6.9, 0)
+	billboard.Size = UDim2.fromOffset(48, 20)
+	billboard.StudsOffset = Vector3.new(0, badgeHeight, 0)
 	billboard.AlwaysOnTop = false
 	billboard.MaxDistance = 120
 	billboard.Adornee = base
@@ -354,8 +358,8 @@ function BoardView.new(onSquareClicked: (square: number) -> ())
 		end
 
 		cam.CameraType = Enum.CameraType.Scriptable
-		local zOffset = if perspectiveColor == "White" then 34 else -34
-		local camPos = Vector3.new(0, 46, zOffset)
+		local zOffset = if perspectiveColor == "White" then 24 else -24
+		local camPos = Vector3.new(0, 52, zOffset)
 		local lookTarget = Vector3.new(0, 4.5, 0)
 		cam.CFrame = CFrame.lookAt(camPos, lookTarget)
 	end
@@ -379,7 +383,24 @@ function BoardView.new(onSquareClicked: (square: number) -> ())
 		end)
 	end
 
-	-- Raycast click handler for tiles and pieces
+	local hasActiveSelection = false
+
+	local function extractSquareFromHit(hit: RaycastResult?): number?
+		if hit == nil or hit.Instance == nil then
+			return nil
+		end
+		local inst: Instance? = hit.Instance
+		while inst ~= nil and inst ~= Workspace do
+			local sq = inst:GetAttribute("SquareIndex")
+			if type(sq) == "number" then
+				return sq
+			end
+			inst = inst.Parent
+		end
+		return nil
+	end
+
+	-- Raycast click handler using exact Viewport cursor coordinates (fixes GuiInset 1-rank Y shift!)
 	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
 		if gameProcessed or inObbyMode then
 			return
@@ -395,11 +416,31 @@ function BoardView.new(onSquareClicked: (square: number) -> ())
 		if cam == nil then
 			return
 		end
-		local pos = input.Position
-		local unitRay = cam:ViewportPointToRay(pos.X, pos.Y)
+
+		local unitRay: Ray
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			local mouseLoc = UserInputService:GetMouseLocation()
+			unitRay = cam:ViewportPointToRay(mouseLoc.X, mouseLoc.Y)
+		else
+			unitRay = cam:ScreenPointToRay(input.Position.X, input.Position.Y)
+		end
+
+		-- When a piece is already selected, prioritize legal destination markers first so tall pieces never block move targets
+		if hasActiveSelection then
+			local overlayParams = RaycastParams.new()
+			overlayParams.FilterType = Enum.RaycastFilterType.Include
+			overlayParams.FilterDescendantsInstances = { overlaysFolder }
+			local overlaySq = extractSquareFromHit(
+				Workspace:Raycast(unitRay.Origin, unitRay.Direction * 250, overlayParams)
+			)
+			if overlaySq ~= nil then
+				onSquareClicked(overlaySq)
+				return
+			end
+		end
+
 		local params = RaycastParams.new()
 		params.FilterType = Enum.RaycastFilterType.Include
-
 		local filterList: { Instance } = { piecesFolder, overlaysFolder }
 		local plaza = Workspace:FindFirstChild("ChessPlaza")
 		if plaza ~= nil then
@@ -410,19 +451,10 @@ function BoardView.new(onSquareClicked: (square: number) -> ())
 		end
 		params.FilterDescendantsInstances = filterList
 
-		local hit = Workspace:Raycast(unitRay.Origin, unitRay.Direction * 250, params)
-		if hit == nil or hit.Instance == nil then
-			return
-		end
-
-		local inst: Instance? = hit.Instance
-		while inst ~= nil and inst ~= Workspace do
-			local sq = inst:GetAttribute("SquareIndex")
-			if type(sq) == "number" then
-				onSquareClicked(sq)
-				return
-			end
-			inst = inst.Parent
+		local clickedSq =
+			extractSquareFromHit(Workspace:Raycast(unitRay.Origin, unitRay.Direction * 250, params))
+		if clickedSq ~= nil then
+			onSquareClicked(clickedSq)
 		end
 	end)
 
@@ -448,7 +480,7 @@ function BoardView.new(onSquareClicked: (square: number) -> ())
 		return boardCameraEnabled
 	end
 
-	function self.syncPieces(squares: { [number]: Piece }, inCheckKingSquare: number?)
+	function self.syncPieces(squares: { [number]: Piece? }, inCheckKingSquare: number?)
 		local seenIds: { [number]: boolean } = {}
 
 		for sq = 1, 64 do
@@ -526,6 +558,7 @@ function BoardView.new(onSquareClicked: (square: number) -> ())
 	end
 
 	function self.showSelectionAndMoves(selectedSquare: number?, legalDestinations: { Move })
+		hasActiveSelection = (selectedSquare ~= nil)
 		for _, child in overlaysFolder:GetChildren() do
 			if child.Name ~= "CheckAlertTile" then
 				child:Destroy()
@@ -563,9 +596,9 @@ function BoardView.new(onSquareClicked: (square: number) -> ())
 					marker.Color = Color3.fromRGB(255, 148, 66)
 					marker.Transparency = 0.25
 				else
-					marker.Size = Vector3.new(1.8, 0.22, 1.8)
+					marker.Size = Vector3.new(2.6, 0.24, 2.6)
 					marker.Color = Color3.fromRGB(96, 238, 148)
-					marker.Transparency = 0.15
+					marker.Transparency = 0.22
 				end
 				marker.CFrame = CFrame.new(mx, my, mz)
 				marker.Material = Enum.Material.Neon
