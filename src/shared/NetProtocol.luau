@@ -17,7 +17,8 @@ type MatchPhase = Types.MatchPhase
 type MatchTelemetry = Types.MatchTelemetry
 
 export type ClientActionPayload = {
-	kind: "UpdateHandshake"
+	kind: "RequestSync"
+		| "UpdateHandshake"
 		| "SetReady"
 		| "ApplySuggestedHandicap"
 		| "SubmitChessMove"

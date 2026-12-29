@@ -330,6 +330,15 @@ function MatchService.start()
 			return
 		end
 		local payload = rawPayload :: ClientActionPayload
+		if payload.kind == "RequestSync" then
+			if getPlayerColor(player) == nil then
+				assignInitialSeat(player)
+			else
+				serverStateEvent:FireClient(player, buildSnapshot())
+			end
+			return
+		end
+
 		local seatColor = getPlayerColor(player)
 
 		if payload.kind == "ClaimSeat" and ctx.phase == "Handshake" then

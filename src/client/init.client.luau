@@ -324,4 +324,5 @@ raceUpdateEvent.OnClientEvent:Connect(function(rawPayload: unknown)
 	end
 end)
 
+sendAction({ kind = "RequestSync" })
 print("[ObbyChess Client] Ready.")

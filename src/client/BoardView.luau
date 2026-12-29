@@ -360,6 +360,25 @@ function BoardView.new(onSquareClicked: (square: number) -> ())
 		cam.CFrame = CFrame.lookAt(camPos, lookTarget)
 	end
 
+	local localPlayer = Players.LocalPlayer
+	if localPlayer ~= nil then
+		localPlayer.CharacterAdded:Connect(function()
+			task.delay(0.15, applyCamera)
+		end)
+	end
+	local currentCam = Workspace.CurrentCamera
+	if currentCam ~= nil then
+		currentCam:GetPropertyChangedSignal("CameraType"):Connect(function()
+			if
+				boardCameraEnabled
+				and not inObbyMode
+				and currentCam.CameraType ~= Enum.CameraType.Scriptable
+			then
+				task.defer(applyCamera)
+			end
+		end)
+	end
+
 	-- Raycast click handler for tiles and pieces
 	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
 		if gameProcessed or inObbyMode then
