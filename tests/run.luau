@@ -2,6 +2,10 @@
 
 local process = require("@lune/process")
 local Hello = require("../src/shared/Hello")
+local chessRulesSpecs = require("./chess_rules.spec")
+local chessAssistantSpecs = require("./chess_assistant.spec")
+local obbyModifiersSpecs = require("./obby_modifiers.spec")
+local matchFlowSpecs = require("./match_flow.spec")
 
 type TestCase = {
 	name: string,
@@ -17,6 +21,12 @@ local tests: { TestCase } = {
 		end,
 	},
 }
+
+for _, suite in { chessRulesSpecs, chessAssistantSpecs, obbyModifiersSpecs, matchFlowSpecs } do
+	for _, tc in suite do
+		table.insert(tests, tc)
+	end
+end
 
 local passed = 0
 local failed = 0

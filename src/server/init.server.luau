@@ -1,6 +1,6 @@
 --!strict
 
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Hello = require(ReplicatedStorage.Shared.Hello)
+local MatchService = require(script.MatchService)
 
-print("[Server]", Hello.greet("Roblox Server"))
+MatchService.start()
+print("[ObbyChess Server] MatchService & Sky Chess Plaza initialized.")
