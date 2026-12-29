@@ -37,6 +37,7 @@ export type GroundProfile = {
 	canOpenContainers: boolean, -- Raccoon / Crow manipulation
 	canUseSewerGrates: boolean, -- Rat micro-hull access
 	canCacheFood: boolean,
+	canFightPredators: boolean, -- Raccoon brawl / swipe defense
 }
 
 export type VisualProfile = {
@@ -116,8 +117,8 @@ SpeciesConfig.SPECIES = {
 			rollRate = 4.2,
 			yawRate = 2.4,
 			maxAirspeed = 175,
-			safePerchSpeed = 34,
-			safePerchVerticalSpeed = 22,
+			safePerchSpeed = 44,
+			safePerchVerticalSpeed = 28,
 			bonkSpeedThreshold = 44,
 			canDiveAttack = false,
 		},
@@ -133,6 +134,7 @@ SpeciesConfig.SPECIES = {
 			canOpenContainers = false,
 			canUseSewerGrates = false,
 			canCacheFood = false,
+			canFightPredators = false,
 		},
 		visual = {
 			bodySize = { x = 1.2, y = 1.0, z = 1.8 },
@@ -177,9 +179,9 @@ SpeciesConfig.SPECIES = {
 			rollRate = 3.6,
 			yawRate = 2.1,
 			maxAirspeed = 190,
-			safePerchSpeed = 36,
-			safePerchVerticalSpeed = 22,
-			bonkSpeedThreshold = 46,
+			safePerchSpeed = 46,
+			safePerchVerticalSpeed = 28,
+			bonkSpeedThreshold = 50,
 			canDiveAttack = false,
 		},
 		ground = {
@@ -194,6 +196,7 @@ SpeciesConfig.SPECIES = {
 			canOpenContainers = true,
 			canUseSewerGrates = false,
 			canCacheFood = true,
+			canFightPredators = false,
 		},
 		visual = {
 			bodySize = { x = 1.4, y = 1.2, z = 2.2 },
@@ -238,9 +241,9 @@ SpeciesConfig.SPECIES = {
 			rollRate = 3.0,
 			yawRate = 1.7,
 			maxAirspeed = 245,
-			safePerchSpeed = 40,
-			safePerchVerticalSpeed = 24,
-			bonkSpeedThreshold = 56,
+			safePerchSpeed = 52,
+			safePerchVerticalSpeed = 32,
+			bonkSpeedThreshold = 60,
 			canDiveAttack = true,
 		},
 		ground = {
@@ -255,6 +258,7 @@ SpeciesConfig.SPECIES = {
 			canOpenContainers = false,
 			canUseSewerGrates = false,
 			canCacheFood = false,
+			canFightPredators = false,
 		},
 		visual = {
 			bodySize = { x = 1.9, y = 1.6, z = 3.0 },
@@ -296,6 +300,7 @@ SpeciesConfig.SPECIES = {
 			canOpenContainers = false,
 			canUseSewerGrates = false,
 			canCacheFood = true,
+			canFightPredators = false,
 		},
 		visual = {
 			bodySize = { x = 1.1, y = 1.0, z = 2.0 },
@@ -337,6 +342,7 @@ SpeciesConfig.SPECIES = {
 			canOpenContainers = true,
 			canUseSewerGrates = false,
 			canCacheFood = true,
+			canFightPredators = true,
 		},
 		visual = {
 			bodySize = { x = 2.0, y = 1.7, z = 3.2 },
@@ -378,6 +384,7 @@ SpeciesConfig.SPECIES = {
 			canOpenContainers = false,
 			canUseSewerGrates = true,
 			canCacheFood = true,
+			canFightPredators = false,
 		},
 		visual = {
 			bodySize = { x = 0.65, y = 0.55, z = 1.3 },

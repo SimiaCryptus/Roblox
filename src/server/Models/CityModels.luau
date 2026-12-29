@@ -1,5 +1,6 @@
 --!strict
 
+local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -55,6 +56,9 @@ function CityModels.makePart(props: PartProps): Part
 	if props.attributes then
 		for k, v in props.attributes do
 			part:SetAttribute(k, v)
+		end
+		if props.attributes.ContainerKind ~= nil then
+			CollectionService:AddTag(part, "LootContainer")
 		end
 	end
 	part.Parent = props.parent
@@ -1249,7 +1253,7 @@ function CityModels.buildTree(
 	treeFolder:SetAttribute("IsSDFTree", true)
 	treeFolder:SetAttribute("TreeBasePos", basePos)
 	treeFolder:SetAttribute("TreeHeight", skel.height)
-	treeFolder.Parent = parent
+	CollectionService:AddTag(treeFolder, "SDFTree")
 
 	local barkDark = Color3.fromRGB(88, 62, 42)
 	local barkMid = Color3.fromRGB(104, 74, 50)
@@ -1333,6 +1337,8 @@ function CityModels.buildTree(
 			},
 		})
 	end
+
+	treeFolder.Parent = parent
 end
 
 function CityModels.buildBench(parent: Instance, pos: Vector3, yawDeg: number, district: DistrictId)
@@ -3952,25 +3958,26 @@ function CityModels.buildProceduralSewerNetwork(root: Instance, plan: CityLayout
 		end
 	end
 
-	-- Outer subterranean boundary walls enclosing the sewer grid
-	local bound = (plan.innerRoadCoords[#plan.innerRoadCoords] or 564) + 64
-	for _, s in { -1, 1 } do
-		CityModels.makePart({
-			name = "SewerBoundaryZ",
-			size = Vector3.new(bound * 2, 10, 3),
-			cframe = CFrame.new(0, -8.5, s * bound),
-			color = sewerBrick,
-			material = Enum.Material.Brick,
-			parent = archFolder,
-		})
-		CityModels.makePart({
-			name = "SewerBoundaryX",
-			size = Vector3.new(3, 10, bound * 2),
-			cframe = CFrame.new(s * bound, -8.5, 0),
-			color = sewerBrick,
-			material = Enum.Material.Brick,
-			parent = archFolder,
-		})
+	-- Extend initial sewer tunnels to +/-1140 so they link seamlessly with streamed outer sewer chunks!
+	for idx, corr in plan.sewerCorridors do
+		for _, sign in { -1, 1 } do
+			local extCenter = sign * 912
+			local extSize = if corr.axis == "X"
+				then Vector3.new(456, 2, tunnelWidth)
+				else Vector3.new(tunnelWidth, 2, 456)
+			local extPos = if corr.axis == "X"
+				then Vector3.new(extCenter, -14, corr.coord)
+				else Vector3.new(corr.coord, -14, extCenter)
+			CityModels.makePart({
+				name = `SewerWalkwayExt_{corr.axis}_{idx}_{sign}`,
+				size = extSize,
+				cframe = CFrame.new(extPos),
+				color = dampConcrete,
+				material = Enum.Material.Concrete,
+				parent = archFolder,
+				attributes = { SurfaceKind = "Ground", District = "AlleyYard" },
+			})
+		end
 	end
 
 	-- Slotted Cast-Iron Storm Grates across all quadrants (DIRECT children of SewerNetwork!)
@@ -4160,6 +4167,512 @@ function CityModels.buildProceduralPipeCourse(
 	end
 
 	return pipeGates
+end
+
+export type StreamedChunkBuildResult = {
+	folder: Folder,
+	stormGratePart: BasePart?,
+	pipeGates: { BasePart },
+	containers: { BasePart },
+	deterrents: { BasePart },
+	movingCarModel: Model?,
+}
+
+function CityModels.buildStreamedChunk(
+	blocksParent: Instance,
+	sewerFolder: Instance,
+	pipeFolder: Instance,
+	chunk: CityLayout.InfiniteChunkPlan,
+	windVolumesOut: { WindVolume }
+): StreamedChunkBuildResult
+	local blk = chunk.block
+	-- Construct all ~1,400 parts off-tree in memory first, then attach to Workspace in one atomic batch!
+	local folder = Instance.new("Folder")
+	folder.Name = `StreamChunk_{chunk.gx}_{chunk.gz}_{blk.kind}`
+
+	local blockSize = CityLayout.BLOCK_SIZE
+	local roadW = CityLayout.ROAD_WIDTH
+	local cellPitch = CityLayout.CELL_PITCH
+	local halfB = blockSize * 0.5
+
+	local asphaltColor = Color3.fromRGB(48, 50, 54)
+	local curbStone = Color3.fromRGB(178, 176, 170)
+	local paintYellow = Color3.fromRGB(238, 194, 48)
+	local parkGrass = Color3.fromRGB(78, 144, 70)
+	local pathStone = Color3.fromRGB(186, 180, 168)
+	local dampConcrete = Color3.fromRGB(70, 74, 72)
+
+	local containers: { BasePart } = {}
+	local deterrents: { BasePart } = {}
+	local pipeGates: { BasePart } = {}
+
+	-- 1. Base concrete slab for this 456x456 cell
+	CityModels.makePart({
+		name = "ChunkBaseSlab",
+		size = Vector3.new(cellPitch, 4, cellPitch),
+		cframe = CFrame.new(blk.centerX + roadW * 0.5, -2, blk.centerZ + roadW * 0.5),
+		color = Color3.fromRGB(168, 166, 160),
+		material = Enum.Material.Concrete,
+		parent = folder,
+		attributes = { SurfaceKind = "Ground", District = blk.district },
+	})
+
+	-- 2. East Avenue or Merged Park Seam (at cx + 228)
+	local eastRoadX = blk.centerX + cellPitch * 0.5
+	local southRoadZ = blk.centerZ + cellPitch * 0.5
+
+	if chunk.eastIsParkSeam then
+		CityModels.makePart({
+			name = "EastParkSeam",
+			size = Vector3.new(roadW + 8, 0.5, blockSize + 8),
+			cframe = CFrame.new(eastRoadX, 0.25, blk.centerZ),
+			color = parkGrass,
+			material = Enum.Material.Grass,
+			parent = folder,
+			attributes = { SurfaceKind = "Ground", District = "CentralPark" },
+		})
+		CityModels.makePart({
+			name = "EastParkPromenade",
+			size = Vector3.new(roadW + 12, 0.12, 14),
+			cframe = CFrame.new(eastRoadX, 0.53, blk.centerZ),
+			color = pathStone,
+			material = Enum.Material.Cobblestone,
+			parent = folder,
+			attributes = { SurfaceKind = "Ground", District = "CentralPark" },
+		})
+	else
+		CityModels.makePart({
+			name = "EastAvenue",
+			size = Vector3.new(roadW, 0.6, blockSize),
+			cframe = CFrame.new(eastRoadX, 0.3, blk.centerZ),
+			color = asphaltColor,
+			material = Enum.Material.Asphalt,
+			parent = folder,
+			attributes = { SurfaceKind = "Ground", District = "MainStreet" },
+		})
+		for d = -3, 3 do
+			CityModels.makePart({
+				name = "YellowDashZ",
+				size = Vector3.new(0.9, 0.08, 16),
+				cframe = CFrame.new(eastRoadX, 0.62, blk.centerZ + d * 42),
+				color = paintYellow,
+				material = Enum.Material.SmoothPlastic,
+				canCollide = false,
+				parent = folder,
+			})
+		end
+		CityModels.makePart({
+			name = "BlockCurbEast",
+			size = Vector3.new(2.4, 1.0, blockSize - 4.8),
+			cframe = CFrame.new(blk.centerX + (halfB - 1.2), 0.5, blk.centerZ),
+			color = curbStone,
+			material = Enum.Material.Concrete,
+			parent = folder,
+			attributes = { SurfaceKind = "Ground", District = blk.district },
+		})
+	end
+
+	-- 3. South Boulevard or Merged Park Seam (at cz + 228)
+	if chunk.southIsParkSeam then
+		CityModels.makePart({
+			name = "SouthParkSeam",
+			size = Vector3.new(blockSize + 8, 0.5, roadW + 8),
+			cframe = CFrame.new(blk.centerX, 0.25, southRoadZ),
+			color = parkGrass,
+			material = Enum.Material.Grass,
+			parent = folder,
+			attributes = { SurfaceKind = "Ground", District = "CentralPark" },
+		})
+		CityModels.makePart({
+			name = "SouthParkPromenade",
+			size = Vector3.new(14, 0.12, roadW + 12),
+			cframe = CFrame.new(blk.centerX, 0.53, southRoadZ),
+			color = pathStone,
+			material = Enum.Material.Cobblestone,
+			parent = folder,
+			attributes = { SurfaceKind = "Ground", District = "CentralPark" },
+		})
+	else
+		CityModels.makePart({
+			name = "SouthBoulevard",
+			size = Vector3.new(blockSize, 0.6, roadW),
+			cframe = CFrame.new(blk.centerX, 0.3, southRoadZ),
+			color = asphaltColor,
+			material = Enum.Material.Asphalt,
+			parent = folder,
+			attributes = { SurfaceKind = "Ground", District = "MainStreet" },
+		})
+		for d = -3, 3 do
+			CityModels.makePart({
+				name = "YellowDashX",
+				size = Vector3.new(16, 0.08, 0.9),
+				cframe = CFrame.new(blk.centerX + d * 42, 0.62, southRoadZ),
+				color = paintYellow,
+				material = Enum.Material.SmoothPlastic,
+				canCollide = false,
+				parent = folder,
+			})
+		end
+		CityModels.makePart({
+			name = "BlockCurbSouth",
+			size = Vector3.new(blockSize, 1.0, 2.4),
+			cframe = CFrame.new(blk.centerX, 0.5, blk.centerZ + (halfB - 1.2)),
+			color = curbStone,
+			material = Enum.Material.Concrete,
+			parent = folder,
+			attributes = { SurfaceKind = "Ground", District = blk.district },
+		})
+	end
+
+	-- 4. SE Corner Intersection or 4-Way Mega-Park Forest Heart + Utility Pole & Underground Sewer!
+	local stormGratePart: BasePart? = nil
+	if chunk.seIsFourWayPark then
+		CityModels.makePart({
+			name = "CrossParkMeadow",
+			size = Vector3.new(roadW + 10, 0.5, roadW + 10),
+			cframe = CFrame.new(eastRoadX, 0.25, southRoadZ),
+			color = parkGrass,
+			material = Enum.Material.Grass,
+			parent = folder,
+			attributes = { SurfaceKind = "Ground", District = "CentralPark" },
+		})
+	else
+		CityModels.makePart({
+			name = "SEIntersection",
+			size = Vector3.new(roadW, 0.6, roadW),
+			cframe = CFrame.new(eastRoadX, 0.3, southRoadZ),
+			color = asphaltColor,
+			material = Enum.Material.Asphalt,
+			parent = folder,
+			attributes = { SurfaceKind = "Ground", District = "MainStreet" },
+		})
+
+		local poleOffset = roadW * 0.5 + 4
+		local polePos = Vector3.new(eastRoadX + poleOffset, 0, southRoadZ + poleOffset)
+		CityModels.buildUtilityPole(
+			folder,
+			math.abs(chunk.gx * 31 + chunk.gz * 17) + 100,
+			polePos,
+			"MainStreet"
+		)
+
+		if chunk.powerEast then
+			CityModels.buildPowerLineSpan(
+				folder,
+				polePos + Vector3.new(0, 44, 0),
+				polePos + Vector3.new(cellPitch, 44, 0),
+				"MainStreet"
+			)
+		end
+		if chunk.powerSouth then
+			CityModels.buildPowerLineSpan(
+				folder,
+				polePos + Vector3.new(0, 44, 0),
+				polePos + Vector3.new(0, 44, cellPitch),
+				"MainStreet"
+			)
+		end
+
+		-- Infinite Underground Sewer Cross-Segment beneath this chunk's road corridors!
+		CityModels.makePart({
+			name = "SewerTunnelX",
+			size = Vector3.new(cellPitch, 2, 72),
+			cframe = CFrame.new(blk.centerX + roadW * 0.5, -14, southRoadZ),
+			color = dampConcrete,
+			material = Enum.Material.Concrete,
+			parent = folder,
+			attributes = { SurfaceKind = "Ground", District = "AlleyYard" },
+		})
+		CityModels.makePart({
+			name = "SewerTunnelZ",
+			size = Vector3.new(72, 2, cellPitch),
+			cframe = CFrame.new(eastRoadX, -14, blk.centerZ + roadW * 0.5),
+			color = dampConcrete,
+			material = Enum.Material.Concrete,
+			parent = folder,
+			attributes = { SurfaceKind = "Ground", District = "AlleyYard" },
+		})
+		local lamp = CityModels.makePart({
+			name = "SewerBulkheadLight",
+			size = Vector3.new(0.9, 1.2, 0.9),
+			cframe = CFrame.new(eastRoadX - 22, -6.2, southRoadZ - 22),
+			color = Color3.fromRGB(255, 194, 112),
+			material = Enum.Material.Neon,
+			canCollide = false,
+			parent = folder,
+		})
+		local pl = Instance.new("PointLight")
+		pl.Color = Color3.fromRGB(255, 188, 108)
+		pl.Brightness = 1.6
+		pl.Range = 56
+		pl.Shadows = false
+		pl.Parent = lamp
+
+		if chunk.stormGrate then
+			local g = chunk.stormGrate
+			local gPos = Vector3.new(g.x, g.y, g.z)
+			stormGratePart = CityModels.makePart({
+				name = `StormGrate_{chunk.gx}_{chunk.gz}`,
+				size = Vector3.new(6.6, 0.8, 6.6),
+				cframe = CFrame.new(gPos),
+				color = Color3.fromRGB(28, 32, 36),
+				material = Enum.Material.DiamondPlate,
+				collisionGroup = "SewerGrate",
+				parent = sewerFolder,
+				attributes = { SewerGrate = true },
+			})
+		end
+	end
+
+	-- 5. Block Interior Ground, Buildings, Trees & Landmarks
+	if blk.kind == "GrandPark" then
+		CityModels.makePart({
+			name = "ParkLawn",
+			size = Vector3.new(blockSize, 0.5, blockSize),
+			cframe = CFrame.new(blk.centerX, 0.25, blk.centerZ),
+			color = parkGrass,
+			material = Enum.Material.Grass,
+			parent = folder,
+			attributes = { SurfaceKind = "Ground", District = blk.district },
+		})
+		CityModels.makePart({
+			name = "ParkPathNS",
+			size = Vector3.new(14, 0.12, blockSize - 6),
+			cframe = CFrame.new(blk.centerX, 0.53, blk.centerZ),
+			color = pathStone,
+			material = Enum.Material.Cobblestone,
+			parent = folder,
+			attributes = { SurfaceKind = "Ground", District = blk.district },
+		})
+		CityModels.makePart({
+			name = "ParkPathEW",
+			size = Vector3.new(blockSize - 6, 0.12, 14),
+			cframe = CFrame.new(blk.centerX, 0.53, blk.centerZ),
+			color = pathStone,
+			material = Enum.Material.Cobblestone,
+			parent = folder,
+			attributes = { SurfaceKind = "Ground", District = blk.district },
+		})
+	elseif blk.kind == "CafeQuarter" and #blk.bistros > 0 then
+		local b1 = blk.bistros[1]
+		local bLast = blk.bistros[#blk.bistros]
+		CityModels.makePart({
+			name = "CafePatioPaving",
+			size = Vector3.new(88, 0.3, 84),
+			cframe = CFrame.new((b1.x + bLast.x) * 0.5, 0.15, (b1.z + bLast.z) * 0.5),
+			color = Color3.fromRGB(194, 182, 166),
+			material = Enum.Material.Cobblestone,
+			parent = folder,
+			attributes = { SurfaceKind = "Ground", District = blk.district },
+		})
+	end
+
+	for _, b in blk.buildings do
+		CityModels.buildBuilding({
+			parent = folder,
+			name = b.name,
+			pos = Vector3.new(b.x, 0, b.z),
+			size = Vector3.new(b.sizeX, b.sizeY, b.sizeZ),
+			color = Color3.fromRGB(b.color.r, b.color.g, b.color.b),
+			trimColor = Color3.fromRGB(b.trimColor.r, b.trimColor.g, b.trimColor.b),
+			district = b.district,
+			frontDir = b.frontDir,
+			hasWaterTower = b.hasWaterTower,
+			hasFireEscape = b.hasFireEscape,
+			hasThermal = b.hasThermal,
+			windVolumes = windVolumesOut,
+			deterrentList = deterrents,
+		})
+	end
+
+	for _, f in blk.fountains do
+		CityModels.buildFountain(folder, Vector3.new(f.x, f.y, f.z), f.district)
+	end
+	for _, tr in blk.trees do
+		CityModels.buildTree(folder, Vector3.new(tr.x, tr.y, tr.z), tr.height, tr.district)
+	end
+	for _, tr in chunk.seamTrees do
+		CityModels.buildTree(folder, Vector3.new(tr.x, tr.y, tr.z), tr.height, tr.district)
+	end
+	for _, bn in blk.benches do
+		CityModels.buildBench(folder, Vector3.new(bn.x, bn.y, bn.z), bn.yawDeg, bn.district)
+	end
+	for _, lm in blk.lamps do
+		CityModels.buildVictorianLamp(folder, Vector3.new(lm.x, lm.y, lm.z), lm.district)
+	end
+	for _, bf in blk.birdFeeders do
+		CityModels.buildBirdFeeder(folder, Vector3.new(bf.x, bf.y, bf.z), bf.district)
+	end
+	for _, pc in blk.picnics do
+		table.insert(
+			containers,
+			CityModels.buildPicnicArea(folder, Vector3.new(pc.x, pc.y, pc.z), pc.district)
+		)
+	end
+	for idx, bs in blk.bistros do
+		CityModels.buildBistroSet(
+			folder,
+			Vector3.new(bs.x, bs.y, bs.z),
+			idx,
+			bs.district,
+			deterrents
+		)
+	end
+	for _, pl in blk.planters do
+		CityModels.buildCafePlanter(
+			folder,
+			Vector3.new(pl.x, pl.y, pl.z),
+			pl.sx,
+			pl.sz,
+			pl.district
+		)
+	end
+	for _, cart in blk.hotDogCarts do
+		CityModels.buildHotDogCart(folder, Vector3.new(cart.x, cart.y, cart.z), cart.district)
+	end
+	if blk.showroom then
+		local sr = blk.showroom
+		CityModels.buildGlassShowroomAt(
+			folder,
+			Vector3.new(sr.x, sr.y, sr.z),
+			sr.yawDeg,
+			sr.district
+		)
+	end
+	if blk.alley then
+		CityModels.buildAlleyBlockDetails(folder, blk.alley)
+	end
+	for idx, dm in blk.dumpsters do
+		table.insert(
+			containers,
+			CityModels.buildDumpster(
+				folder,
+				`Dumpster_{chunk.gx}_{chunk.gz}_{idx}`,
+				Vector3.new(dm.x, dm.y, dm.z),
+				dm.yawDeg,
+				dm.district
+			)
+		)
+	end
+	for _, pal in blk.pallets do
+		CityModels.buildPalletStack(
+			folder,
+			Vector3.new(pal.x, pal.y, pal.z),
+			pal.yawDeg,
+			pal.count,
+			pal.district
+		)
+	end
+
+	if chunk.parkedCar then
+		local pc = chunk.parkedCar
+		CityModels.buildCar(
+			folder,
+			pc.name,
+			Vector3.new(pc.x, pc.y, pc.z),
+			Color3.fromRGB(pc.color.r, pc.color.g, pc.color.b),
+			pc.targetKind,
+			pc.facingDir,
+			pc.axis
+		)
+	end
+
+	local movingCarModel: Model? = nil
+	if chunk.movingCar then
+		local mc = chunk.movingCar
+		movingCarModel = CityModels.buildCar(
+			folder,
+			mc.name,
+			Vector3.new(mc.x, mc.y, mc.z),
+			Color3.fromRGB(mc.color.r, mc.color.g, mc.color.b),
+			mc.targetKind,
+			mc.facingDir,
+			mc.axis
+		)
+	end
+
+	if chunk.pipeCourse then
+		local emerald = Color3.fromRGB(48, 184, 64)
+		local emeraldLip = Color3.fromRGB(58, 198, 74)
+		local gapHalf = 12.0
+		local lipH = 3.6
+		for _, g in chunk.pipeCourse do
+			local bottomLipTop = g.gapY - gapHalf
+			local shaftH = math.max(6, bottomLipTop - lipH)
+			CityModels.makeVerticalCylinder(
+				`PipeBottom_{g.index}`,
+				CFrame.new(g.x, shaftH * 0.5, g.z),
+				shaftH,
+				9.2,
+				emerald,
+				Enum.Material.SmoothPlastic,
+				folder,
+				{
+					reflectance = 0.2,
+					attributes = { SurfaceKind = "Ledge", District = "CentralPark" },
+				}
+			)
+			CityModels.makeVerticalCylinder(
+				`PipeBottomLip_{g.index}`,
+				CFrame.new(g.x, bottomLipTop - lipH * 0.5, g.z),
+				lipH,
+				11.2,
+				emeraldLip,
+				Enum.Material.SmoothPlastic,
+				folder,
+				{
+					reflectance = 0.22,
+					attributes = { SurfaceKind = "Ledge", District = "CentralPark" },
+				}
+			)
+			local topLipBottom = g.gapY + gapHalf
+			CityModels.makeVerticalCylinder(
+				`PipeTopLip_{g.index}`,
+				CFrame.new(g.x, topLipBottom + lipH * 0.5, g.z),
+				lipH,
+				11.2,
+				emeraldLip,
+				Enum.Material.SmoothPlastic,
+				folder,
+				{ reflectance = 0.22 }
+			)
+			CityModels.makeVerticalCylinder(
+				`PipeTop_{g.index}`,
+				CFrame.new(g.x, topLipBottom + lipH + 24, g.z),
+				48,
+				9.2,
+				emerald,
+				Enum.Material.SmoothPlastic,
+				folder,
+				{
+					reflectance = 0.2,
+					attributes = { SurfaceKind = "Ledge", District = "CentralPark" },
+				}
+			)
+			local gate = CityModels.makePart({
+				name = `PipeGate_{chunk.gx}_{chunk.gz}_{g.index}`,
+				size = Vector3.new(4, gapHalf * 2, 11),
+				cframe = CFrame.new(g.x, g.gapY, g.z),
+				color = Color3.fromRGB(255, 255, 100),
+				transparency = 1,
+				canCollide = false,
+				parent = pipeFolder,
+				attributes = { PipeGateIndex = g.index },
+			})
+			table.insert(pipeGates, gate)
+		end
+	end
+
+	folder.Parent = blocksParent
+
+	return {
+		folder = folder,
+		stormGratePart = stormGratePart,
+		pipeGates = pipeGates,
+		containers = containers,
+		deterrents = deterrents,
+		movingCarModel = movingCarModel,
+	}
 end
 
 return CityModels

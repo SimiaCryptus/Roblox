@@ -7,6 +7,7 @@ local CityLayout = require(ReplicatedStorage.Shared.Simulation.CityLayout)
 local WindField = require(ReplicatedStorage.Shared.Simulation.WindField)
 local WorldConfig = require(ReplicatedStorage.Shared.Config.WorldConfig)
 local CityModels = require(script.Parent.Models.CityModels)
+local PropModels = require(script.Parent.Models.PropModels)
 
 export type WindVolume = WindField.WindVolume
 export type DistrictId = WorldConfig.DistrictId
@@ -42,6 +43,29 @@ export type CityData = {
 
 local CityBuilder = {}
 
+type StreamedChunkRecord = {
+	key: string,
+	gx: number,
+	gz: number,
+	isOriginCore: boolean,
+	plan: CityLayout.InfiniteChunkPlan?,
+	folder: Folder?,
+	stormGratePart: BasePart?,
+	pipeGates: { BasePart },
+	windCount: number,
+	windIds: { [string]: boolean },
+	movingCar: MovingTrafficCar?,
+}
+
+local loadedChunks: { [string]: StreamedChunkRecord } = {}
+local activeCityData: CityData? = nil
+local STREAM_LOAD_RADIUS = 2 -- 5x5 chunks (~2,300 x 2,300 studs) continuously streamed around every player!
+local STREAM_UNLOAD_RADIUS = 4
+
+local function chunkKey(gx: number, gz: number): string
+	return `{gx},{gz}`
+end
+
 local function toV3(v: CityLayout.Vec3): Vector3
 	return Vector3.new(v.x, v.y, v.z)
 end
@@ -53,6 +77,13 @@ function CityBuilder.build(seedOverride: number?): CityData
 	if existing then
 		existing:Destroy()
 	end
+	local existingTotems = Workspace:FindFirstChild("SpeciesTotems")
+	if existingTotems then
+		existingTotems:Destroy()
+	end
+	local totemsFolder = Instance.new("Folder")
+	totemsFolder.Name = "SpeciesTotems"
+	totemsFolder.Parent = Workspace
 
 	-- Generate a unique random seed each server session unless explicitly specified
 	local seed = if seedOverride ~= nil
@@ -375,6 +406,19 @@ function CityBuilder.build(seedOverride: number?): CityData
 	-- ========================================================================
 	local pipeGates = CityModels.buildProceduralPipeCourse(root, plan.pipeCourse)
 
+	-- ========================================================================
+	-- 7. SPECIES-SPECIFIC QUEST-GIVING TOTEMS
+	-- ========================================================================
+	for _, t in plan.totems do
+		PropModels.buildSpeciesTotem(
+			t.speciesId,
+			Vector3.new(t.x, t.y, t.z),
+			t.yawDeg,
+			totemsFolder,
+			nil
+		)
+	end
+
 	-- Convert pure Vec3 coordinates from CityPlan into Roblox Vector3 tables
 	local spawnPoints: { [string]: { Vector3 } } = {}
 	for spId, list in plan.spawnPoints do
@@ -430,7 +474,7 @@ function CityBuilder.build(seedOverride: number?): CityData
 		})
 	end
 
-	return {
+	local outData: CityData = {
 		seed = plan.seed,
 		plan = plan,
 		root = root,
@@ -450,6 +494,209 @@ function CityBuilder.build(seedOverride: number?): CityData
 		dogPatrolGroups = dogPatrolGroups,
 		glassDeliveryRoutes = glassRoutes,
 	}
+
+	table.clear(loadedChunks)
+	for gx = -plan.gridRadius, plan.gridRadius do
+		for gz = -plan.gridRadius, plan.gridRadius do
+			local k = chunkKey(gx, gz)
+			loadedChunks[k] = {
+				key = k,
+				gx = gx,
+				gz = gz,
+				isOriginCore = true,
+				plan = nil,
+				folder = nil,
+				stormGratePart = nil,
+				pipeGates = {},
+				windCount = 0,
+				windIds = {},
+				movingCar = nil,
+			}
+		end
+	end
+	activeCityData = outData
+	return outData
+end
+
+-- Dynamically streams new procedural city chunks around every player in any direction (-inf .. +inf)
+-- and recycles distant streamed chunks so the metropolis is literally unending!
+function CityBuilder.stepStreaming(
+	playerPositions: { Vector3 },
+	onChunkLoaded: ((
+		key: string,
+		chunkPlan: CityLayout.InfiniteChunkPlan
+	) -> ())?,
+	onChunkUnloaded: ((key: string) -> ())?
+)
+	local data = activeCityData
+	if not data or #playerPositions == 0 then
+		return
+	end
+
+	local blocksFolder = data.root:FindFirstChild("CityBlocks")
+	local sewerFolder = data.root:FindFirstChild("SewerNetwork")
+	local pipeFolder = data.root:FindFirstChild("FlappyBirdCourse")
+	if not blocksFolder or not sewerFolder or not pipeFolder then
+		return
+	end
+
+	-- 1. Build at most 1 newly entered off-tree chunk per step for hitch-free streaming
+	local builtThisStep = 0
+	for _, pos in playerPositions do
+		local pgx, pgz = CityLayout.worldToChunk(pos.X, pos.Z)
+		for dx = -STREAM_LOAD_RADIUS, STREAM_LOAD_RADIUS do
+			for dz = -STREAM_LOAD_RADIUS, STREAM_LOAD_RADIUS do
+				local gx = pgx + dx
+				local gz = pgz + dz
+				local k = chunkKey(gx, gz)
+				if loadedChunks[k] == nil and builtThisStep < 1 then
+					builtThisStep += 1
+					local chunkPlan = CityLayout.generateChunk(data.seed, gx, gz)
+					local chunkWinds: { WindVolume } = {}
+					for _, wv in chunkPlan.windVolumes do
+						table.insert(chunkWinds, wv)
+					end
+
+					local built = CityModels.buildStreamedChunk(
+						blocksFolder,
+						sewerFolder,
+						pipeFolder,
+						chunkPlan,
+						chunkWinds
+					)
+
+					local windIds: { [string]: boolean } = {}
+					for _, wv in chunkWinds do
+						windIds[wv.id] = true
+						table.insert(data.windVolumes, wv)
+					end
+
+					for _, c in built.containers do
+						table.insert(data.containers, c)
+					end
+					local distList = data.deterrentGroups[chunkPlan.block.district]
+					if distList then
+						for _, sp in built.deterrents do
+							table.insert(distList, sp)
+						end
+					end
+
+					local movingSpec: MovingTrafficCar? = nil
+					if built.movingCarModel and chunkPlan.movingCar then
+						local mc = chunkPlan.movingCar
+						local spec: MovingTrafficCar = {
+							model = built.movingCarModel,
+							axis = mc.axis,
+							speed = mc.speed,
+							minCoord = mc.minCoord,
+							maxCoord = mc.maxCoord,
+						}
+						movingSpec = spec
+						table.insert(data.movingCars, built.movingCarModel)
+						table.insert(data.movingTraffic, spec)
+					end
+
+					loadedChunks[k] = {
+						key = k,
+						gx = gx,
+						gz = gz,
+						isOriginCore = false,
+						plan = chunkPlan,
+						folder = built.folder,
+						stormGratePart = built.stormGratePart,
+						pipeGates = built.pipeGates,
+						windCount = #chunkWinds,
+						windIds = windIds,
+						movingCar = movingSpec,
+					}
+
+					-- Bump child count attribute on City so client TreeSDF refreshes seamlessly!
+					data.root:SetAttribute(
+						"StreamedChunkEpoch",
+						(data.root:GetAttribute("StreamedChunkEpoch") or 0) :: number + 1
+					)
+
+					if chunkPlan.totem then
+						local tFolder = Workspace:FindFirstChild("SpeciesTotems")
+						if tFolder then
+							local t = chunkPlan.totem
+							PropModels.buildSpeciesTotem(
+								t.speciesId,
+								Vector3.new(t.x, t.y, t.z),
+								t.yawDeg,
+								tFolder,
+								k
+							)
+						end
+					end
+
+					if onChunkLoaded then
+						onChunkLoaded(k, chunkPlan)
+					end
+				end
+			end
+		end
+	end
+
+	-- 2. Unload distant non-core chunks far from all players so memory stays bounded forever
+	for k, rec in loadedChunks do
+		if not rec.isOriginCore then
+			local keep = false
+			for _, pos in playerPositions do
+				local pgx, pgz = CityLayout.worldToChunk(pos.X, pos.Z)
+				if
+					math.abs(rec.gx - pgx) <= STREAM_UNLOAD_RADIUS
+					and math.abs(rec.gz - pgz) <= STREAM_UNLOAD_RADIUS
+				then
+					keep = true
+					break
+				end
+			end
+
+			if not keep then
+				if rec.folder and rec.folder.Parent then
+					rec.folder:Destroy()
+				end
+				if rec.stormGratePart and rec.stormGratePart.Parent then
+					rec.stormGratePart:Destroy()
+				end
+				for _, g in rec.pipeGates do
+					if g.Parent then
+						g:Destroy()
+					end
+				end
+				local tFolder = Workspace:FindFirstChild("SpeciesTotems")
+				if tFolder then
+					for _, child in tFolder:GetChildren() do
+						if child:GetAttribute("ChunkKey") == k then
+							child:Destroy()
+						end
+					end
+				end
+				if rec.movingCar then
+					for i = #data.movingTraffic, 1, -1 do
+						if data.movingTraffic[i] == rec.movingCar then
+							table.remove(data.movingTraffic, i)
+							break
+						end
+					end
+				end
+				for i = #data.windVolumes, 1, -1 do
+					if rec.windIds[data.windVolumes[i].id] then
+						table.remove(data.windVolumes, i)
+					end
+				end
+				loadedChunks[k] = nil
+				data.root:SetAttribute(
+					"StreamedChunkEpoch",
+					(data.root:GetAttribute("StreamedChunkEpoch") or 0) :: number + 1
+				)
+				if onChunkUnloaded then
+					onChunkUnloaded(k)
+				end
+			end
+		end
+	end
 end
 
 return CityBuilder

@@ -2,10 +2,22 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
 
 local SpeciesConfig = require(ReplicatedStorage.Shared.Config.SpeciesConfig)
+local TheftLogic = require(ReplicatedStorage.Shared.Simulation.TheftLogic)
 
 export type SpeciesId = SpeciesConfig.SpeciesId
+
+export type QuestSnapshot = {
+	active: boolean,
+	title: string?,
+	rumorText: string?,
+	targetPos: Vector3?,
+	totalItems: number?,
+	remaining: number?,
+	bonus: number?,
+}
 
 local FlightHUD = {}
 
@@ -23,6 +35,62 @@ local speciesDrawer: Frame? = nil
 local speciesButtons: { [SpeciesId]: TextButton } = {}
 local toastLabel: TextLabel? = nil
 local toastTimer = 0
+
+local questTitleLabel: TextLabel? = nil
+local questSubLabel: TextLabel? = nil
+local activeQuest: QuestSnapshot = { active = false }
+
+local totemBeaconPart: Part? = nil
+local totemBeaconBB: BillboardGui? = nil
+local totemBeaconText: TextLabel? = nil
+
+local stashBeaconPart: Part? = nil
+local stashPillarPart: Part? = nil
+local stashBeaconBB: BillboardGui? = nil
+local stashBeaconText: TextLabel? = nil
+
+local function makeBeaconAnchor(
+	name: string,
+	sizeX: number,
+	sizeY: number,
+	bgColor: Color3
+): (Part, BillboardGui, TextLabel)
+	local anchor = Instance.new("Part")
+	anchor.Name = name
+	anchor.Size = Vector3.new(0.4, 0.4, 0.4)
+	anchor.Anchored = true
+	anchor.CanCollide = false
+	anchor.CanQuery = false
+	anchor.CanTouch = false
+	anchor.Transparency = 1
+	anchor.Parent = Workspace
+
+	local bb = Instance.new("BillboardGui")
+	bb.Name = `{name}_Gui`
+	bb.Size = UDim2.fromOffset(sizeX, sizeY)
+	bb.AlwaysOnTop = true
+	bb.MaxDistance = 2400
+	bb.Enabled = false
+	bb.Parent = anchor
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.fromScale(1, 1)
+	lbl.BackgroundColor3 = bgColor
+	lbl.BackgroundTransparency = 0.2
+	lbl.BorderSizePixel = 0
+	lbl.TextColor3 = Color3.fromRGB(255, 244, 186)
+	lbl.TextStrokeTransparency = 0.35
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 13
+	lbl.TextWrapped = true
+	lbl.Parent = bb
+
+	local crn = Instance.new("UICorner")
+	crn.CornerRadius = UDim.new(0, 7)
+	crn.Parent = lbl
+
+	return anchor, bb, lbl
+end
 
 function FlightHUD.init(onSelectSpecies: (SpeciesId) -> ())
 	local player = Players.LocalPlayer
@@ -216,6 +284,73 @@ function FlightHUD.init(onSelectSpecies: (SpeciesId) -> ())
 		drawer.Visible = not drawer.Visible
 	end)
 
+	-- Top-left Food Theft Goal & Totem Quest Card
+	local qCard = Instance.new("Frame")
+	qCard.Name = "QuestGoalCard"
+	qCard.Size = UDim2.fromOffset(350, 68)
+	qCard.Position = UDim2.fromOffset(16, 14)
+	qCard.BackgroundColor3 = Color3.fromRGB(18, 22, 28)
+	qCard.BackgroundTransparency = 0.2
+	qCard.BorderSizePixel = 0
+	qCard.Parent = gui
+
+	local qCorner = Instance.new("UICorner")
+	qCorner.CornerRadius = UDim.new(0, 10)
+	qCorner.Parent = qCard
+
+	local qTitle = Instance.new("TextLabel")
+	qTitle.Size = UDim2.new(1, -20, 0, 22)
+	qTitle.Position = UDim2.fromOffset(10, 6)
+	qTitle.BackgroundTransparency = 1
+	qTitle.Text = "GOAL: STEAL HUMAN FOOD FOR POINTS!"
+	qTitle.TextColor3 = Color3.fromRGB(255, 220, 96)
+	qTitle.Font = Enum.Font.GothamBold
+	qTitle.TextSize = 13
+	qTitle.TextXAlignment = Enum.TextXAlignment.Left
+	qTitle.Parent = qCard
+	questTitleLabel = qTitle
+
+	local qSub = Instance.new("TextLabel")
+	qSub.Size = UDim2.new(1, -20, 0, 36)
+	qSub.Position = UDim2.fromOffset(10, 28)
+	qSub.BackgroundTransparency = 1
+	qSub.Text = "Consult your Species Totem [Press F] for a big food stash tip-off!"
+	qSub.TextColor3 = Color3.fromRGB(198, 224, 248)
+	qSub.Font = Enum.Font.Gotham
+	qSub.TextSize = 12
+	qSub.TextWrapped = true
+	qSub.TextXAlignment = Enum.TextXAlignment.Left
+	qSub.TextYAlignment = Enum.TextYAlignment.Top
+	qSub.Parent = qCard
+	questSubLabel = qSub
+
+	-- 3D World Waypoint Beacons (Nearest Species Totem & Active Stash Tip-Off)
+	local tPart, tBB, tTxt =
+		makeBeaconAnchor("ClientTotemBeacon", 215, 44, Color3.fromRGB(18, 24, 34))
+	totemBeaconPart = tPart
+	totemBeaconBB = tBB
+	totemBeaconText = tTxt
+
+	local stPart, stBB, stTxt =
+		makeBeaconAnchor("ClientStashBeacon", 240, 48, Color3.fromRGB(46, 34, 12))
+	stashBeaconPart = stPart
+	stashBeaconBB = stBB
+	stashBeaconText = stTxt
+
+	local pillar = Instance.new("Part")
+	pillar.Name = "ClientStashLightPillar"
+	pillar.Shape = Enum.PartType.Cylinder
+	pillar.Size = Vector3.new(110, 3.2, 3.2)
+	pillar.Color = Color3.fromRGB(255, 214, 78)
+	pillar.Material = Enum.Material.Neon
+	pillar.Anchored = true
+	pillar.CanCollide = false
+	pillar.CanQuery = false
+	pillar.CanTouch = false
+	pillar.Transparency = 1
+	pillar.Parent = Workspace
+	stashPillarPart = pillar
+
 	-- Achievement Toast Banner
 	local toast = Instance.new("TextLabel")
 	toast.Size = UDim2.fromOffset(420, 56)
@@ -237,6 +372,10 @@ function FlightHUD.toggleSpeciesDrawer()
 	end
 end
 
+function FlightHUD.isSpeciesDrawerOpen(): boolean
+	return speciesDrawer ~= nil and speciesDrawer.Visible
+end
+
 function FlightHUD.showToast(text: string, duration: number?)
 	if toastLabel then
 		toastLabel.Text = text
@@ -251,16 +390,114 @@ function FlightHUD.updateControlsForSpecies(species: SpeciesConfig.SpeciesDef)
 	end
 	if species.isFlyer then
 		controlsLabel.Text =
-			"SPACE: Flap | W/S + Cam: Pitch | A/D: Bank | SHIFT: Tuck | CTRL/C: Flare+Feet | Scroll/I/O: Zoom (1st/3rd) | Q: Poop | F: Grab/Eat | TAB: Species"
+			"SPACE: Flap | W/S+Cam: Pitch | A/D: Bank | E/CTRL/C: Flare & Land | SHIFT: Tuck | Q: Poop | F: Steal Food / Totem | TAB: Species"
 	elseif species.id == "Squirrel" then
 		controlsLabel.Text =
-			"WASD: Climb/Run | SPACE: Leap (onto birds!) | SHIFT: Sprint | F: Grab/Eat | V: Call | Right-Drag: Camera | TAB: Species"
+			"WASD: Auto-Grab Trees/Branches/Wires | SPACE: Leap | SHIFT: Sprint | F: Steal Food / Tree Nook Totem | V: Call | TAB: Species"
 	elseif species.id == "Raccoon" then
 		controlsLabel.Text =
-			"WASD: Walk/Climb | SPACE: Jump | SHIFT: Sprint | F: Open Dumpster / Grab / Eat | V: Call | TAB: Species"
+			"WASD: Walk/Climb | E/Click: Fight Cats & Dogs! | F: Steal Food / Dumpster Totem | SPACE: Jump | SHIFT: Sprint | V: Growl | TAB: Species"
 	else
 		controlsLabel.Text =
-			"WASD: Sprint | Q: Enter/Exit Sewer Grate | SPACE: Hop | Scroll/I/O: Zoom | F: Grab/Eat | V: Squeak | TAB: Species"
+			"WASD: Sprint | Q: Enter/Exit Sewer Grate | SPACE: Hop | F: Steal Food / Sewer Altar Totem | V: Squeak | TAB: Species"
+	end
+end
+
+function FlightHUD.setQuestState(snapshot: QuestSnapshot)
+	activeQuest = snapshot
+end
+
+function FlightHUD.updateWaypoints(playerPos: Vector3, speciesId: SpeciesId)
+	local totemDef = TheftLogic.getTotemDef(speciesId)
+	local tint =
+		Color3.fromRGB(totemDef.beaconColor.r, totemDef.beaconColor.g, totemDef.beaconColor.b)
+
+	if activeQuest.active and activeQuest.targetPos then
+		local tPos = activeQuest.targetPos
+		local dist = math.floor((tPos - playerPos).Magnitude + 0.5)
+		local total = activeQuest.totalItems or 1
+		local rem = activeQuest.remaining or 1
+		local stolen = math.max(0, total - rem)
+		local title = activeQuest.title or "Food Stash"
+
+		if questTitleLabel then
+			questTitleLabel.Text = `STASH TIP: {title} ({stolen}/{total}) — {dist} st`
+			questTitleLabel.TextColor3 = Color3.fromRGB(255, 224, 88)
+		end
+		if questSubLabel then
+			questSubLabel.Text = activeQuest.rumorText
+				or "Follow the golden beacon and steal the stash!"
+			questSubLabel.TextColor3 = Color3.fromRGB(255, 242, 196)
+		end
+
+		if totemBeaconBB then
+			totemBeaconBB.Enabled = false
+		end
+		if stashBeaconPart and stashBeaconBB and stashBeaconText then
+			stashBeaconPart.CFrame = CFrame.new(tPos + Vector3.new(0, 9.5, 0))
+			stashBeaconText.Text = `STASH: {title}\n{rem} left to steal  |  {dist} st`
+			stashBeaconText.TextColor3 = Color3.fromRGB(255, 232, 102)
+			stashBeaconBB.Enabled = true
+		end
+		if stashPillarPart then
+			stashPillarPart.CFrame = CFrame.new(tPos + Vector3.new(0, 55, 0))
+				* CFrame.Angles(0, 0, math.rad(90))
+			stashPillarPart.Transparency = 0.78
+		end
+		return
+	end
+
+	-- No active stash quest: guide player toward their nearest matching Species Totem!
+	if stashBeaconBB then
+		stashBeaconBB.Enabled = false
+	end
+	if stashPillarPart then
+		stashPillarPart.Transparency = 1
+	end
+
+	local totemsFolder = Workspace:FindFirstChild("SpeciesTotems")
+	local nearestTotem: BasePart? = nil
+	local nearestDist = math.huge
+	if totemsFolder then
+		for _, child in totemsFolder:GetChildren() do
+			if child:IsA("BasePart") and child:GetAttribute("TotemSpecies") == speciesId then
+				local d = (child.Position - playerPos).Magnitude
+				if d < nearestDist then
+					nearestDist = d
+					nearestTotem = child
+				end
+			end
+		end
+	end
+
+	if questTitleLabel then
+		questTitleLabel.Text = "GOAL: STEAL HUMAN FOOD (3x NEAR HUMANS!)"
+		questTitleLabel.TextColor3 = Color3.fromRGB(255, 220, 96)
+	end
+
+	if nearestTotem then
+		local distInt = math.floor(nearestDist + 0.5)
+		if questSubLabel then
+			questSubLabel.Text =
+				`{speciesId} Totem: {totemDef.totemName} ({distInt} st) — Press [F] there for a stash tip-off!`
+			questSubLabel.TextColor3 = tint
+		end
+		if totemBeaconPart and totemBeaconBB and totemBeaconText then
+			totemBeaconPart.CFrame = CFrame.new(nearestTotem.Position + Vector3.new(0, 7.2, 0))
+			totemBeaconText.Text = `{totemDef.totemName} [F]\n{speciesId} Totem  |  {distInt} st`
+			totemBeaconText.TextColor3 = tint
+			-- Hide redundant far beacon when right on top of the totem's own nameplate (< 55 st)
+			totemBeaconBB.Enabled = nearestDist > 55
+		end
+	else
+		if questSubLabel then
+			questSubLabel.Text =
+				`Snatch human snacks or find a {totemDef.totemName} [F] for a big stash tip-off!`
+			questSubLabel.TextColor3 = tint
+		end
+		if totemBeaconBB then
+			totemBeaconBB.Enabled = false
+		end
 	end
 end
 

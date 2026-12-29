@@ -382,4 +382,41 @@ function TreeSDF.computeControlAxes(
 	}
 end
 
+-- Finds the exact top-ridge perch point on the nearest Branch or SubBranch capsule within `maxDist`
+function TreeSDF.findNearestBranchPerch(trees: { TreeSkeleton }, p: Vec3, maxDist: number): Vec3?
+	local bestPt: Vec3? = nil
+	local bestDist = maxDist
+
+	for _, tree in trees do
+		local dx = p.x - tree.basePos.x
+		local dz = p.z - tree.basePos.z
+		if
+			math.abs(dx) <= tree.boundRadius
+			and math.abs(dz) <= tree.boundRadius
+			and p.y >= tree.basePos.y
+			and p.y <= tree.boundMaxY
+		then
+			for _, cap in tree.capsules do
+				if cap.kind == "Branch" or cap.kind == "SubBranch" then
+					local ba = Vec3.sub(cap.b, cap.a)
+					local pa = Vec3.sub(p, cap.a)
+					local baLenSq = Vec3.dot(ba, ba)
+					if baLenSq > 1e-5 then
+						local t = math.clamp(Vec3.dot(pa, ba) / baLenSq, 0.05, 0.98)
+						local axisPt = Vec3.add(cap.a, Vec3.scale(ba, t))
+						local r = cap.rA + (cap.rB - cap.rA) * t
+						local surfDist = Vec3.distance(p, axisPt) - r
+						if surfDist < bestDist then
+							bestDist = surfDist
+							bestPt = Vec3.new(axisPt.x, axisPt.y + r, axisPt.z)
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return bestPt
+end
+
 return TreeSDF

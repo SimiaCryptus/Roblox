@@ -10,6 +10,9 @@ export type AchievementId =
 	| "GrandTheftSandwich"
 	| "HeistCrew"
 	| "PrecisionBomber"
+	| "TrashPandaBrawler"
+	| "InsiderTrading"
+	| "PublicEnemy"
 
 export type AchievementDef = {
 	id: AchievementId,
@@ -76,6 +79,21 @@ WorldConfig.ACHIEVEMENTS = {
 		id = "PrecisionBomber",
 		title = "Precision Bomber",
 		description = "Score a direct hit with a ballistic dropping on a moving target.",
+	},
+	TrashPandaBrawler = {
+		id = "TrashPandaBrawler",
+		title = "Trash Panda Brawler",
+		description = "Fight back as a Raccoon and send an aggressive cat or dog retreating.",
+	},
+	InsiderTrading = {
+		id = "InsiderTrading",
+		title = "Insider Trading",
+		description = "Consult your species totem and raid the tipped-off food stash.",
+	},
+	PublicEnemy = {
+		id = "PublicEnemy",
+		title = "Public Enemy #1",
+		description = "Rack up 1,000+ points stealing food across the city.",
 	},
 } :: { [AchievementId]: AchievementDef }
 

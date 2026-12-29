@@ -6,6 +6,9 @@ local Workspace = game:GetService("Workspace")
 
 local AttentionLogic = require(ReplicatedStorage.Shared.Simulation.AttentionLogic)
 local CityLayout = require(ReplicatedStorage.Shared.Simulation.CityLayout)
+local CombatLogic = require(ReplicatedStorage.Shared.Simulation.CombatLogic)
+local FoodConfig = require(ReplicatedStorage.Shared.Config.FoodConfig)
+local SpeciesConfig = require(ReplicatedStorage.Shared.Config.SpeciesConfig)
 local WorldConfig = require(ReplicatedStorage.Shared.Config.WorldConfig)
 local CityBuilder = require(script.Parent.CityBuilder)
 local NPCModels = require(script.Parent.Models.NPCModels)
@@ -15,6 +18,7 @@ local WorldManager = require(script.Parent.WorldManager)
 export type DistrictId = WorldConfig.DistrictId
 
 type HumanAgent = {
+	chunkKey: string?,
 	rig: NPCModels.HumanRig,
 	model: Model,
 	root: Part,
@@ -22,11 +26,15 @@ type HumanAgent = {
 	waypoints: { Vector3 },
 	waypointIdx: number,
 	crumbTimer: number,
+	lunchDropCooldown: number,
 	district: DistrictId,
 	walkPhase: number,
 }
 
 type GlassDeliveryTeam = {
+	chunkKey: string?,
+	teamIdx: number,
+	folder: Folder,
 	workerARig: NPCModels.GlazierRig,
 	workerBRig: NPCModels.GlazierRig,
 	glassRig: NPCModels.CarriedGlassRig,
@@ -44,14 +52,25 @@ type GlassDeliveryTeam = {
 }
 
 type PredatorAgent = {
+	chunkKey: string?,
 	kind: "Cat" | "Dog",
 	rig: NPCModels.QuadrupedRig,
 	root: Part,
 	patrolPoints: { Vector3 },
 	patrolIdx: number,
-	pounceCooldown: number,
+	combat: CombatLogic.PredatorCombatState,
+	pounceHeightBoost: number,
 	walkPhase: number,
 }
+
+export type PredatorHitCallback = (
+	victim: Player,
+	predKind: "Cat" | "Dog",
+	predPos: Vector3,
+	knockbackVel: Vector3,
+	hungerLoss: number,
+	staminaLoss: number
+) -> ()
 
 local NPCManager = {}
 
@@ -59,15 +78,22 @@ local humans: { HumanAgent } = {}
 local deliveryTeams: { GlassDeliveryTeam } = {}
 local predators: { PredatorAgent } = {}
 local cityRef: CityBuilder.CityData? = nil
+local npcRootFolder: Folder? = nil
+local nextHumanId = 100
+local nextGlassTeamId = 100
 local onFeedback: ((string, Vector3, string?) -> ())? = nil
+local onPredatorHit: PredatorHitCallback? = nil
 local animClock = 0
+local coarseFrameCounter = 0
 
 local DROP_DURATION = 4.5
+local FULL_ANIM_RADIUS_SQ = 440 * 440 -- Full 60Hz articulated limb animation near players
+local ACTIVE_SIM_RADIUS_SQ = 980 * 980 -- Coarse root updates mid-distance; dormant beyond 980 st
 
 local function getGroundY(x: number, z: number): number
 	local city = cityRef
-	if city and city.plan then
-		return CityLayout.getGroundY(city.plan, x, z)
+	if city then
+		return CityLayout.getInfiniteGroundY(city.seed, x, z)
 	end
 	return 0.0
 end
@@ -385,11 +411,15 @@ end
 
 function NPCManager.init(
 	city: CityBuilder.CityData,
-	feedbackCallback: (string, Vector3, string?) -> ()
+	feedbackCallback: (string, Vector3, string?) -> (),
+	predatorHitCallback: PredatorHitCallback?
 )
 	cityRef = city
 	onFeedback = feedbackCallback
+	onPredatorHit = predatorHitCallback
 	animClock = 0
+	nextHumanId = 100
+	nextGlassTeamId = 100
 
 	table.clear(humans)
 	table.clear(deliveryTeams)
@@ -402,6 +432,7 @@ function NPCManager.init(
 	local folder = Instance.new("Folder")
 	folder.Name = "CityNPCs"
 	folder.Parent = Workspace
+	npcRootFolder = folder
 
 	-- 1. Spawn Oblivious Human Pedestrians & Diners across all procedural parks & cafe quarters
 	local humanCount = 18
@@ -425,6 +456,7 @@ function NPCManager.init(
 		animateHuman(rig, initCF, i * 1.1, 10, "Oblivious", 0)
 
 		table.insert(humans, {
+			chunkKey = nil,
 			rig = rig,
 			model = rig.model,
 			root = rig.root,
@@ -432,6 +464,7 @@ function NPCManager.init(
 			waypoints = wps,
 			waypointIdx = nextIdx,
 			crumbTimer = 10 + (i % 8) * 3,
+			lunchDropCooldown = 0,
 			district = distId,
 			walkPhase = i * 1.1,
 		})
@@ -453,6 +486,9 @@ function NPCManager.init(
 		local glassRig = NPCModels.buildCarriedGlass(idx, startGround, route.district, teamFolder)
 
 		local team: GlassDeliveryTeam = {
+			chunkKey = nil,
+			teamIdx = idx,
+			folder = teamFolder,
 			workerARig = workerARig,
 			workerBRig = workerBRig,
 			glassRig = glassRig,
@@ -482,8 +518,8 @@ function NPCManager.init(
 		table.insert(deliveryTeams, team)
 	end
 
-	-- 3. Spawn Terrestrial Predators across procedural blocks (4 Ambush Cats + 4 Chasing Dogs)
-	local catCount = math.min(4, #city.catPatrolGroups)
+	-- 3. Spawn Aggressive Terrestrial Predators across procedural blocks (Cats + Dogs)
+	local catCount = math.min(5, #city.catPatrolGroups)
 	for c = 1, catCount do
 		local grp = city.catPatrolGroups[c]
 		local catStart = grp[1]
@@ -492,17 +528,19 @@ function NPCManager.init(
 		catRig.model.Name = `AlleyCat_{c}`
 		animateCat(catRig, catRig.root.CFrame, c * 0.9, false, 0)
 		table.insert(predators, {
+			chunkKey = nil,
 			kind = "Cat" :: "Cat" | "Dog",
 			rig = catRig,
 			root = catRig.root,
 			patrolPoints = grp,
 			patrolIdx = 1,
-			pounceCooldown = 0,
+			combat = CombatLogic.newPredatorState("Cat"),
+			pounceHeightBoost = 0,
 			walkPhase = c * 0.9,
 		})
 	end
 
-	local dogCount = math.min(4, #city.dogPatrolGroups)
+	local dogCount = math.min(5, #city.dogPatrolGroups)
 	for d = 1, dogCount do
 		local grp = city.dogPatrolGroups[d]
 		local dogStart = grp[1]
@@ -511,19 +549,219 @@ function NPCManager.init(
 		dogRig.model.Name = `ParkDog_{d}`
 		animateDog(dogRig, dogRig.root.CFrame, d * 1.2, false, 0)
 		table.insert(predators, {
+			chunkKey = nil,
 			kind = "Dog" :: "Cat" | "Dog",
 			rig = dogRig,
 			root = dogRig.root,
 			patrolPoints = grp,
 			patrolIdx = 1,
-			pounceCooldown = 0,
+			combat = CombatLogic.newPredatorState("Dog"),
+			pounceHeightBoost = 0,
 			walkPhase = d * 1.2,
 		})
 	end
 end
 
+function NPCManager.spawnChunkNPCs(key: string, chunkPlan: CityLayout.InfiniteChunkPlan)
+	local folder = npcRootFolder
+	if not folder then
+		return
+	end
+
+	if chunkPlan.humanLoop then
+		nextHumanId += 1
+		local wps: { Vector3 } = {}
+		for _, v in chunkPlan.humanLoop.waypoints do
+			table.insert(wps, Vector3.new(v.x, v.y, v.z))
+		end
+		local wp = wps[1]
+		local groundPos = Vector3.new(wp.X, getGroundY(wp.X, wp.Z), wp.Z)
+		local rig =
+			NPCModels.buildHuman(nextHumanId, groundPos, chunkPlan.humanLoop.district, folder)
+		table.insert(humans, {
+			chunkKey = key,
+			rig = rig,
+			model = rig.model,
+			root = rig.root,
+			mind = AttentionLogic.newHumanMind(),
+			waypoints = wps,
+			waypointIdx = math.min(2, #wps),
+			crumbTimer = 14,
+			lunchDropCooldown = 0,
+			district = chunkPlan.humanLoop.district,
+			walkPhase = nextHumanId * 0.7,
+		})
+	end
+
+	if chunkPlan.glassRoute then
+		nextGlassTeamId += 1
+		local tId = nextGlassTeamId
+		local rt = chunkPlan.glassRoute
+		local teamFolder = Instance.new("Folder")
+		teamFolder.Name = `GlassDeliveryTeam_{tId}`
+		teamFolder.Parent = folder
+
+		local sPos = Vector3.new(rt.startPos.x, rt.startPos.y, rt.startPos.z)
+		local ePos = Vector3.new(rt.endPos.x, rt.endPos.y, rt.endPos.z)
+		local startGround = Vector3.new(sPos.X, getGroundY(sPos.X, sPos.Z), sPos.Z)
+		local workerARig = NPCModels.buildGlazier("Right", startGround, teamFolder)
+		local workerBRig = NPCModels.buildGlazier("Left", startGround, teamFolder)
+		local glassRig = NPCModels.buildCarriedGlass(tId, startGround, rt.district, teamFolder)
+
+		local team: GlassDeliveryTeam = {
+			chunkKey = key,
+			teamIdx = tId,
+			folder = teamFolder,
+			workerARig = workerARig,
+			workerBRig = workerBRig,
+			glassRig = glassRig,
+			pane = glassRig.pane,
+			uprightGlassCF = glassRig.pane.CFrame,
+			workerABaseCF = workerARig.root.CFrame,
+			workerBBaseCF = workerBRig.root.CFrame,
+			startPos = sPos,
+			endPos = ePos,
+			progress = 0.2,
+			dir = 1,
+			droppedTimer = 0,
+			district = rt.district,
+			walkPhase = 0,
+		}
+		local cfA, cfB, cfGlass = computeTeamTransforms(team)
+		team.workerABaseCF = cfA
+		team.workerBBaseCF = cfB
+		team.uprightGlassCF = cfGlass
+		workerARig.model:PivotTo(cfA)
+		workerBRig.model:PivotTo(cfB)
+		glassRig.model:PivotTo(cfGlass)
+		table.insert(deliveryTeams, team)
+	end
+
+	if chunkPlan.catPatrol then
+		local pts: { Vector3 } = {}
+		for _, v in chunkPlan.catPatrol do
+			table.insert(pts, Vector3.new(v.x, v.y, v.z))
+		end
+		local s = pts[1]
+		local catRig = NPCModels.buildAlleyCat(Vector3.new(s.X, getGroundY(s.X, s.Z), s.Z), folder)
+		catRig.model.Name = `AlleyCat_{key}`
+		table.insert(predators, {
+			chunkKey = key,
+			kind = "Cat" :: "Cat" | "Dog",
+			rig = catRig,
+			root = catRig.root,
+			patrolPoints = pts,
+			patrolIdx = 1,
+			combat = CombatLogic.newPredatorState("Cat"),
+			pounceHeightBoost = 0,
+			walkPhase = 0,
+		})
+	end
+
+	if chunkPlan.dogPatrol then
+		local pts: { Vector3 } = {}
+		for _, v in chunkPlan.dogPatrol do
+			table.insert(pts, Vector3.new(v.x, v.y, v.z))
+		end
+		local s = pts[1]
+		local dogRig = NPCModels.buildParkDog(Vector3.new(s.X, getGroundY(s.X, s.Z), s.Z), folder)
+		dogRig.model.Name = `ParkDog_{key}`
+		table.insert(predators, {
+			chunkKey = key,
+			kind = "Dog" :: "Cat" | "Dog",
+			rig = dogRig,
+			root = dogRig.root,
+			patrolPoints = pts,
+			patrolIdx = 1,
+			combat = CombatLogic.newPredatorState("Dog"),
+			pounceHeightBoost = 0,
+			walkPhase = 0,
+		})
+	end
+end
+
+function NPCManager.despawnChunkNPCs(key: string)
+	for i = #humans, 1, -1 do
+		if humans[i].chunkKey == key then
+			humans[i].model:Destroy()
+			table.remove(humans, i)
+		end
+	end
+	for i = #deliveryTeams, 1, -1 do
+		if deliveryTeams[i].chunkKey == key then
+			deliveryTeams[i].folder:Destroy()
+			table.remove(deliveryTeams, i)
+		end
+	end
+	for i = #predators, 1, -1 do
+		if predators[i].chunkKey == key then
+			predators[i].rig.model:Destroy()
+			table.remove(predators, i)
+		end
+	end
+end
+
+function NPCManager.handleRaccoonSwipe(player: Player, attackerPos: Vector3): (number, boolean)
+	local sp = SpeciesConfig.get(SpeciesManager.getSpecies(player))
+	if not sp.ground.canFightPredators then
+		return 0, false
+	end
+
+	local atkVec = { x = attackerPos.X, y = attackerPos.Y, z = attackerPos.Z }
+	local hitCount = 0
+	local anyDefeated = false
+
+	-- Hissing & swiping also frightens nearby humans!
+	NPCManager.alertHumansNear(attackerPos, 28, 12, 75, sp.id)
+
+	for _, pred in predators do
+		local pPos = pred.root.Position
+		local res = CombatLogic.applyRaccoonSwipe(
+			sp,
+			atkVec,
+			{ x = pPos.X, y = pPos.Y, z = pPos.Z },
+			pred.combat
+		)
+		if res.hit then
+			hitCount += 1
+			-- Knock the cat or dog backward visually!
+			local kb = Vector3.new(res.knockbackDir.x * 7.5, 0, res.knockbackDir.z * 7.5)
+			local newXZ = Vector3.new(pPos.X + kb.X, 0, pPos.Z + kb.Z)
+			local newY = getGroundY(newXZ.X, newXZ.Z) + pred.rig.rootHalfHeight
+			local knockedPos = Vector3.new(newXZ.X, newY, newXZ.Z)
+			pred.rig.model:PivotTo(
+				CFrame.lookAt(knockedPos, Vector3.new(attackerPos.X, newY, attackerPos.Z))
+			)
+
+			local cb = onFeedback
+			if res.defeated then
+				anyDefeated = true
+				if cb then
+					local fleeMsg = if pred.kind == "Dog"
+						then "YELP! Raccoon sent the Dog retreating!"
+						else "MEOWR! Raccoon fought off the Alley Cat!"
+					cb("PredatorRetreat", knockedPos, fleeMsg)
+				end
+			elseif cb then
+				local hitMsg = if pred.kind == "Dog"
+					then "POW! Raccoon swiped the Dog!"
+					else "SMACK! Raccoon swatted the Cat!"
+				cb("RaccoonSwipe", knockedPos, hitMsg)
+			end
+		end
+	end
+
+	return hitCount, anyDefeated
+end
+
 function NPCManager.notifyGlassTeamHit(teamIdx: number)
-	local team = deliveryTeams[teamIdx]
+	local team: GlassDeliveryTeam? = nil
+	for _, t in deliveryTeams do
+		if t.teamIdx == teamIdx then
+			team = t
+			break
+		end
+	end
 	if not team or team.droppedTimer > 0 then
 		return
 	end
@@ -533,12 +771,44 @@ function NPCManager.notifyGlassTeamHit(teamIdx: number)
 		* CFrame.new(0, -2.4, 0)
 		* CFrame.Angles(math.rad(68), 0, math.rad(18))
 	team.glassRig.model:PivotTo(tiltedCF)
-	WorldManager.spawnFood("Crumb", team.pane.Position + Vector3.new(0, 2, 0), team.district)
+	WorldManager.spawnFood(
+		"Sandwich",
+		team.pane.Position + Vector3.new(0, 2, 0),
+		team.district,
+		{ isHumanFood = true }
+	)
 	WorldManager.addDistrictHeat(team.district, 12)
 	if onFeedback then
-		onFeedback("GlassDrop", team.pane.Position, "WHOA! Watch the glass!")
+		onFeedback("GlassDrop", team.pane.Position, "WHOA! Watch the glass—my lunch!")
 	end
 end
+
+function NPCManager.getNearestHumanDistance(pos: Vector3): (number, Vector3?)
+	local bestDist = 9999
+	local bestPos: Vector3? = nil
+	for _, h in humans do
+		local d = (h.root.Position - pos).Magnitude
+		if d < bestDist then
+			bestDist = d
+			bestPos = h.root.Position
+		end
+	end
+	return bestDist, bestPos
+end
+
+local HUMAN_SNACK_POOL: { FoodConfig.FoodId } = {
+	"FrenchFry",
+	"Sandwich",
+	"BagOfChips",
+	"HotDog",
+	"Crumb",
+}
+
+local STARTLED_LUNCH_POOL: { FoodConfig.FoodId } = {
+	"Sandwich",
+	"HotDog",
+	"BagOfChips",
+}
 
 function NPCManager.alertHumansNear(
 	pos: Vector3,
@@ -548,8 +818,25 @@ function NPCManager.alertHumansNear(
 	speciesId: string
 )
 	for _, h in humans do
-		if (h.root.Position - pos).Magnitude <= radius then
+		local dist = (h.root.Position - pos).Magnitude
+		if dist <= radius then
 			AttentionLogic.applyStimulus(h.mind, 35, irritation, fear, speciesId)
+			if dist <= 15 and (irritation >= 18 or fear >= 18) and h.lunchDropCooldown <= 0 then
+				h.lunchDropCooldown = 32
+				local droppedKind = STARTLED_LUNCH_POOL[math.random(1, #STARTLED_LUNCH_POOL)]
+				local dropXZ = h.root.Position + Vector3.new(2.2, 0, 2.2)
+				local dropPos =
+					Vector3.new(dropXZ.X, getGroundY(dropXZ.X, dropXZ.Z) + 1.6, dropXZ.Z)
+				WorldManager.spawnFood(droppedKind, dropPos, h.district, { isHumanFood = true })
+				local cb = onFeedback
+				if cb then
+					cb(
+						"HumanFumble",
+						h.root.Position,
+						"STARTLED! Human fumbled their food—steal it!"
+					)
+				end
+			end
 		end
 	end
 end
@@ -563,13 +850,15 @@ local function findNearestPlayerRoot(
 	local bestRoot: BasePart? = nil
 	local bestDist = maxDist
 	for _, plr in Players:GetPlayers() do
-		local root = SpeciesManager.getRoot(plr)
-		if root and root.Position.Y <= maxAltitude then
-			local d = (root.Position - pos).Magnitude
-			if d < bestDist then
-				bestDist = d
-				bestPlr = plr
-				bestRoot = root
+		if not SpeciesManager.isSpawnProtected(plr) then
+			local root = SpeciesManager.getRoot(plr)
+			if root and root.Position.Y <= maxAltitude then
+				local d = (root.Position - pos).Magnitude
+				if d < bestDist then
+					bestDist = d
+					bestPlr = plr
+					bestRoot = root
+				end
 			end
 		end
 	end
@@ -582,14 +871,48 @@ function NPCManager.step(dt: number)
 		return
 	end
 	animClock += dt
+	coarseFrameCounter = (coarseFrameCounter + 1) % 4
+	local runCoarseThisFrame = (coarseFrameCounter == 0)
 
-	-- 1. Update Moving Traffic Cars along all East-West Boulevards & North-South Avenues
+	local playerPositions: { Vector3 } = {}
+	for _, plr in Players:GetPlayers() do
+		local root = SpeciesManager.getRoot(plr)
+		if root then
+			playerPositions[#playerPositions + 1] = root.Position
+		end
+	end
+
+	local function nearestPlayerDistSq(worldPos: Vector3): number
+		if #playerPositions == 0 then
+			return 0
+		end
+		local best = math.huge
+		for _, p in playerPositions do
+			local dx = p.X - worldPos.X
+			local dz = p.Z - worldPos.Z
+			local dSq = dx * dx + dz * dz
+			if dSq < best then
+				best = dSq
+			end
+		end
+		return best
+	end
+
+	-- 1. Update Moving Traffic Cars along nearby East-West Boulevards & North-South Avenues
 	for _, spec in city.movingTraffic do
 		local car = spec.model
 		local piv = car:GetPivot()
 		local pos = piv.Position
+		local dSq = nearestPlayerDistSq(pos)
+		if dSq > ACTIVE_SIM_RADIUS_SQ then
+			continue
+		end
+		if dSq > FULL_ANIM_RADIUS_SQ and not runCoarseThisFrame then
+			continue
+		end
+		local effDt = if dSq > FULL_ANIM_RADIUS_SQ then dt * 4 else dt
 		if spec.axis == "X" then
-			local nx = pos.X + spec.speed * dt
+			local nx = pos.X + spec.speed * effDt
 			if nx > spec.maxCoord then
 				nx = spec.minCoord
 			elseif nx < spec.minCoord then
@@ -597,7 +920,7 @@ function NPCManager.step(dt: number)
 			end
 			pos = Vector3.new(nx, pos.Y, pos.Z)
 		else
-			local nz = pos.Z + spec.speed * dt
+			local nz = pos.Z + spec.speed * effDt
 			if nz > spec.maxCoord then
 				nz = spec.minCoord
 			elseif nz < spec.minCoord then
@@ -608,19 +931,35 @@ function NPCManager.step(dt: number)
 		car:PivotTo(CFrame.new(pos) * piv.Rotation)
 	end
 
-	-- 2. Update Humans (Routine + Systemic Awareness/Irritation/Fear + Limb Animation)
+	-- 2. Update Humans (Routine + Systemic Awareness/Irritation/Fear + Distance-Culled Limb Animation)
 	for _, h in humans do
+		local dSq = nearestPlayerDistSq(h.root.Position)
+		if dSq > ACTIVE_SIM_RADIUS_SQ then
+			continue
+		end
 		AttentionLogic.decayHumanMind(h.mind, dt)
 		local action = AttentionLogic.getHumanAction(h.mind)
+		if h.lunchDropCooldown > 0 then
+			h.lunchDropCooldown = math.max(0, h.lunchDropCooldown - dt)
+		end
 
-		-- Occasionally drop crumbs while walking/eating
+		-- Periodically drop snacks/crumbs while walking & dining near active players
 		h.crumbTimer -= dt
 		if h.crumbTimer <= 0 then
-			h.crumbTimer = 18 + math.random(0, 12)
-			if action == "Oblivious" then
-				WorldManager.spawnFood("Crumb", h.root.Position + Vector3.new(0, -4, 3), h.district)
+			h.crumbTimer = 16 + math.random(0, 10)
+			if action == "Oblivious" and dSq <= FULL_ANIM_RADIUS_SQ then
+				local snack = HUMAN_SNACK_POOL[math.random(1, #HUMAN_SNACK_POOL)]
+				local dropX = h.root.Position.X
+				local dropZ = h.root.Position.Z + 2.8
+				local dropPos = Vector3.new(dropX, getGroundY(dropX, dropZ) + 1.5, dropZ)
+				WorldManager.spawnFood(snack, dropPos, h.district, { isHumanFood = true })
 			end
 		end
+
+		if dSq > FULL_ANIM_RADIUS_SQ and not runCoarseThisFrame then
+			continue
+		end
+		local effDt = if dSq > FULL_ANIM_RADIUS_SQ then dt * 4 else dt
 
 		local targetPos = h.waypoints[h.waypointIdx]
 		local speed = 10
@@ -643,9 +982,11 @@ function NPCManager.step(dt: number)
 			h.waypointIdx = (h.waypointIdx % #h.waypoints) + 1
 		else
 			local dir = diff.Unit
-			local nextXZ = flatPos + dir * math.min(diff.Magnitude, speed * dt)
-			h.walkPhase += dt * speed * 0.52
-			local bob = math.abs(math.sin(h.walkPhase)) * 0.16
+			local nextXZ = flatPos + dir * math.min(diff.Magnitude, speed * effDt)
+			h.walkPhase += effDt * speed * 0.52
+			local bob = if dSq <= FULL_ANIM_RADIUS_SQ
+				then math.abs(math.sin(h.walkPhase)) * 0.16
+				else 0
 			local centerY = getGroundY(nextXZ.X, nextXZ.Z) + h.rig.rootHalfHeight + bob
 			local stepPos = Vector3.new(nextXZ.X, centerY, nextXZ.Z)
 			local forwardLean = if speed > 14 then math.rad(-5) else 0
@@ -653,11 +994,22 @@ function NPCManager.step(dt: number)
 			h.model:PivotTo(targetCF)
 		end
 
-		animateHuman(h.rig, targetCF, h.walkPhase, speed, action, animClock)
+		if dSq <= FULL_ANIM_RADIUS_SQ then
+			animateHuman(h.rig, targetCF, h.walkPhase, speed, action, animClock)
+		end
 	end
 
 	-- 3. Update Plate-Glass Deliverymen Teams
 	for _, team in deliveryTeams do
+		local dSq = nearestPlayerDistSq(team.pane.Position)
+		if dSq > ACTIVE_SIM_RADIUS_SQ and team.droppedTimer <= 0 then
+			continue
+		end
+		if dSq > FULL_ANIM_RADIUS_SQ and team.droppedTimer <= 0 and not runCoarseThisFrame then
+			continue
+		end
+		local effDt = if dSq > FULL_ANIM_RADIUS_SQ and team.droppedTimer <= 0 then dt * 4 else dt
+
 		if team.droppedTimer > 0 then
 			team.droppedTimer = math.max(0, team.droppedTimer - dt)
 			local recoverAlpha = math.clamp((0.65 - team.droppedTimer) / 0.65, 0, 1)
@@ -695,7 +1047,7 @@ function NPCManager.step(dt: number)
 		end
 
 		local prevProgress = team.progress
-		team.progress += team.dir * dt * 0.14
+		team.progress += team.dir * effDt * 0.14
 		if team.progress >= 1 then
 			team.progress = 1
 			team.dir = -1
@@ -712,8 +1064,12 @@ function NPCManager.step(dt: number)
 		team.workerBBaseCF = cfB
 		team.uprightGlassCF = cfGlass
 
-		local bobA = math.abs(math.sin(team.walkPhase)) * 0.12
-		local bobB = math.abs(math.sin(team.walkPhase + math.pi)) * 0.12
+		local bobA = if dSq <= FULL_ANIM_RADIUS_SQ
+			then math.abs(math.sin(team.walkPhase)) * 0.12
+			else 0
+		local bobB = if dSq <= FULL_ANIM_RADIUS_SQ
+			then math.abs(math.sin(team.walkPhase + math.pi)) * 0.12
+			else 0
 		local walkCFA = cfA * CFrame.new(0, bobA, 0)
 		local walkCFB = cfB * CFrame.new(0, bobB, 0)
 		local walkGlassCF = cfGlass * CFrame.new(0, (bobA + bobB) * 0.4, 0)
@@ -721,91 +1077,175 @@ function NPCManager.step(dt: number)
 		team.workerARig.model:PivotTo(walkCFA)
 		team.workerBRig.model:PivotTo(walkCFB)
 		team.glassRig.model:PivotTo(walkGlassCF)
-		animateGlazier(team.workerARig, walkCFA, team.walkPhase, 0, animClock)
-		animateGlazier(team.workerBRig, walkCFB, team.walkPhase + math.pi, 0, animClock)
+		if dSq <= FULL_ANIM_RADIUS_SQ then
+			animateGlazier(team.workerARig, walkCFA, team.walkPhase, 0, animClock)
+			animateGlazier(team.workerBRig, walkCFB, team.walkPhase + math.pi, 0, animClock)
+		end
 	end
 
-	-- 4. Update Terrestrial Predators (Cat Ambush + Dog Pursuit)
+	-- 4. Update Aggressive Terrestrial Predators (Cat Stalk/Pounce + Dog Pursuit + Raccoon Retreat!)
 	for _, pred in predators do
-		if pred.pounceCooldown > 0 then
-			pred.pounceCooldown = math.max(0, pred.pounceCooldown - dt)
+		local dSq = nearestPlayerDistSq(pred.root.Position)
+		local st = pred.combat
+		CombatLogic.stepTimers(st, dt)
+		if dSq > ACTIVE_SIM_RADIUS_SQ and st.retreatTimer <= 0 then
+			continue
 		end
+		if dSq > FULL_ANIM_RADIUS_SQ and st.retreatTimer <= 0 and not runCoarseThisFrame then
+			continue
+		end
+		local effDt = if dSq > FULL_ANIM_RADIUS_SQ and st.retreatTimer <= 0 then dt * 4 else dt
 
-		local chaseRadius = if pred.kind == "Cat" then 34 else 55
-		-- Cats can ambush low perches; dogs stay grounded
-		local maxAlt = if pred.kind == "Cat" then 14 else 8
-		local preyPlr, preyRoot = findNearestPlayerRoot(pred.root.Position, chaseRadius, maxAlt)
-		local isChasing = preyRoot ~= nil and preyPlr ~= nil
-
-		local targetXZ: Vector3
-		local speed: number
-		if preyRoot and preyPlr then
-			targetXZ = Vector3.new(preyRoot.Position.X, 0, preyRoot.Position.Z)
-			speed = if pred.kind == "Cat" then 27 else 30
-
-			-- Ambush / bark disruption if close
-			if
-				(preyRoot.Position - pred.root.Position).Magnitude < 6.5
-				and pred.pounceCooldown <= 0
-			then
-				pred.pounceCooldown = 3.5
-				local cb = onFeedback
-				if cb then
-					local msg = if pred.kind == "Cat"
-						then "HISS! Cat pounce!"
-						else "WOOF! Dog chase!"
-					cb("PredatorAlert", pred.root.Position, msg)
-				end
-				-- Drop carried food on startle
-				WorldManager.removeCarrier(preyPlr)
-				SpeciesManager.setCarryMass(preyPlr, 0)
-			end
-		else
-			local wp = pred.patrolPoints[pred.patrolIdx]
-			targetXZ = Vector3.new(wp.X, 0, wp.Z)
-			speed = if pred.kind == "Cat" then 10 else 15
-			local curXZ = Vector3.new(pred.root.Position.X, 0, pred.root.Position.Z)
-			if (targetXZ - curXZ).Magnitude < 4 then
-				pred.patrolIdx = (pred.patrolIdx % #pred.patrolPoints) + 1
-			end
+		if st.stunTimer > 0 then
+			-- Stunned briefly after taking a heavy Raccoon paw swipe!
+			continue
 		end
 
 		local curXZ = Vector3.new(pred.root.Position.X, 0, pred.root.Position.Z)
+		local targetXZ: Vector3
+		local speed: number
+		local isChasing = false
+		local chasedPlr: Player? = nil
+		local chasedRoot: BasePart? = nil
+
+		if st.retreatTimer > 0 then
+			-- Sent packing by a Raccoon brawler! Sprint away in panic!
+			local threatXZ = Vector3.new(st.retreatFrom.x, 0, st.retreatFrom.z)
+			local away = curXZ - threatXZ
+			local fleeDir = if away.Magnitude > 0.1 then away.Unit else Vector3.xAxis
+			targetXZ = curXZ + fleeDir * 50
+			speed = 46
+			isChasing = true
+			pred.pounceHeightBoost = 0
+		else
+			-- Hunt nearest player within aggressive aggro range (skipping underground sewer Rats at Y < -3)
+			local preyPlr, preyRoot =
+				findNearestPlayerRoot(pred.root.Position, st.aggroRange, st.maxPreyAltitude)
+			if preyRoot and preyRoot.Position.Y < -3 then
+				preyPlr = nil
+				preyRoot = nil
+			end
+
+			isChasing = preyRoot ~= nil and preyPlr ~= nil
+			if preyRoot and preyPlr then
+				chasedPlr = preyPlr
+				chasedRoot = preyRoot
+				targetXZ = Vector3.new(preyRoot.Position.X, 0, preyRoot.Position.Z)
+				speed = st.chaseSpeed
+				local horizDist = (targetXZ - curXZ).Magnitude
+
+				-- Cat launches an airborne ambush pounce leap when within 8..18 studs!
+				if
+					pred.kind == "Cat"
+					and horizDist <= 18
+					and horizDist > st.attackRange
+					and CombatLogic.canAttack(st)
+					and st.pounceTimer <= 0
+				then
+					st.pounceTimer = 0.55
+				end
+				if st.pounceTimer > 0 then
+					speed = 54
+					local arc = math.sin((st.pounceTimer / 0.55) * math.pi)
+					local targetLift =
+						math.clamp(preyRoot.Position.Y - getGroundY(curXZ.X, curXZ.Z), 2.5, 16)
+					pred.pounceHeightBoost = arc * targetLift
+				else
+					pred.pounceHeightBoost = 0
+				end
+			else
+				pred.pounceHeightBoost = 0
+				local wp = pred.patrolPoints[pred.patrolIdx]
+				targetXZ = Vector3.new(wp.X, 0, wp.Z)
+				speed = if pred.kind == "Cat" then 13 else 18
+				if (targetXZ - curXZ).Magnitude < 4 then
+					pred.patrolIdx = (pred.patrolIdx % #pred.patrolPoints) + 1
+				end
+			end
+		end
+
 		local diff = targetXZ - curXZ
 		local rootCF = pred.root.CFrame
+		local actualPredPos = pred.root.Position
 
 		if diff.Magnitude > 0.5 then
 			local dir = diff.Unit
-			local nextXZ = curXZ + dir * math.min(diff.Magnitude, speed * dt)
+			local nextXZ = curXZ + dir * math.min(diff.Magnitude, speed * effDt)
 			local strideScale = if pred.kind == "Cat" then 0.85 else 0.72
-			pred.walkPhase += dt * speed * strideScale
+			pred.walkPhase += effDt * speed * strideScale
 
 			local baseGroundY = getGroundY(nextXZ.X, nextXZ.Z) + pred.rig.rootHalfHeight
-			local yOffset = 0
+			local yOffset = pred.pounceHeightBoost
 			local pitchTilt = 0
 			if pred.kind == "Cat" then
-				-- Alley cat crouches low when stalking nearby prey!
-				yOffset = if isChasing
-					then -0.30 + math.abs(math.sin(pred.walkPhase)) * 0.12
-					else math.abs(math.sin(pred.walkPhase)) * 0.07
-				pitchTilt = if isChasing then math.rad(-4) else 0
+				if pred.pounceHeightBoost > 0.5 then
+					pitchTilt = math.rad(18)
+				else
+					yOffset += if isChasing
+						then -0.30 + math.abs(math.sin(pred.walkPhase)) * 0.14
+						else math.abs(math.sin(pred.walkPhase)) * 0.07
+					pitchTilt = if isChasing then math.rad(-5) else 0
+				end
 			else
-				-- Park dog bounds joyfully when chasing!
-				yOffset = if isChasing
-					then math.abs(math.sin(pred.walkPhase)) * 0.30
+				yOffset += if isChasing
+					then math.abs(math.sin(pred.walkPhase)) * 0.34
 					else math.abs(math.sin(pred.walkPhase)) * 0.10
-				pitchTilt = if isChasing then math.sin(pred.walkPhase) * 0.10 else 0
+				pitchTilt = if isChasing then math.sin(pred.walkPhase) * 0.12 else 0
 			end
 
-			local stepPos = Vector3.new(nextXZ.X, baseGroundY + yOffset, nextXZ.Z)
-			rootCF = CFrame.lookAt(stepPos, stepPos + dir) * CFrame.Angles(pitchTilt, 0, 0)
+			actualPredPos = Vector3.new(nextXZ.X, baseGroundY + yOffset, nextXZ.Z)
+			rootCF = CFrame.lookAt(actualPredPos, actualPredPos + dir)
+				* CFrame.Angles(pitchTilt, 0, 0)
 			pred.rig.model:PivotTo(rootCF)
 		end
 
-		if pred.kind == "Cat" then
-			animateCat(pred.rig, rootCF, pred.walkPhase, isChasing, animClock)
-		else
-			animateDog(pred.rig, rootCF, pred.walkPhase, isChasing, animClock)
+		-- Check close-quarters bite/claw contact against the predator's actual 3D body position!
+		if chasedPlr and chasedRoot and CombatLogic.canAttack(st) then
+			local predVec = { x = actualPredPos.X, y = actualPredPos.Y, z = actualPredPos.Z }
+			local preyVec = {
+				x = chasedRoot.Position.X,
+				y = chasedRoot.Position.Y,
+				z = chasedRoot.Position.Z,
+			}
+			if CombatLogic.isWithinAttackReach(st, predVec, preyVec) then
+				st.pounceCooldown = if pred.kind == "Cat" then 1.65 else 1.80
+				st.pounceTimer = 0
+				pred.pounceHeightBoost = 0
+
+				local kbVec, hungerLoss, staminaLoss =
+					CombatLogic.computePredatorKnockback(pred.kind, predVec, preyVec)
+
+				local cb = onFeedback
+				if cb then
+					local msg = if pred.kind == "Cat"
+						then "HISSS-SLASH! Alley Cat pounced!"
+						else "SNARL-CHOMP! Aggressive Dog attack!"
+					cb("PredatorAlert", actualPredPos, msg)
+				end
+
+				WorldManager.removeCarrier(chasedPlr)
+				SpeciesManager.setCarryMass(chasedPlr, 0)
+
+				local hitCb = onPredatorHit
+				if hitCb then
+					hitCb(
+						chasedPlr,
+						pred.kind,
+						actualPredPos,
+						Vector3.new(kbVec.x, kbVec.y, kbVec.z),
+						hungerLoss,
+						staminaLoss
+					)
+				end
+			end
+		end
+
+		if dSq <= FULL_ANIM_RADIUS_SQ then
+			if pred.kind == "Cat" then
+				animateCat(pred.rig, rootCF, pred.walkPhase, isChasing, animClock)
+			else
+				animateDog(pred.rig, rootCF, pred.walkPhase, isChasing, animClock)
+			end
 		end
 	end
 end

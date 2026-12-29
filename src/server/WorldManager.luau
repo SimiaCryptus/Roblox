@@ -23,6 +23,14 @@ export type ActiveFood = {
 	portionsLeft: number,
 	district: DistrictId,
 	carriers: { Player },
+	isHumanFood: boolean,
+	theftClaimed: boolean,
+	questOwnerUserId: number?,
+}
+
+export type SpawnFoodOpts = {
+	isHumanFood: boolean?,
+	questOwnerUserId: number?,
 }
 
 local WorldManager = {}
@@ -109,7 +117,8 @@ end
 function WorldManager.spawnFood(
 	foodId: FoodId,
 	position: Vector3,
-	district: DistrictId
+	district: DistrictId,
+	opts: SpawnFoodOpts?
 ): ActiveFood?
 	local def = FoodConfig.get(foodId)
 	if not def or not foodFolder then
@@ -118,6 +127,18 @@ function WorldManager.spawnFood(
 
 	foodCounter += 1
 	local uid = `Food_{foodCounter}`
+
+	local isHumanFood = if opts and opts.isHumanFood ~= nil
+		then opts.isHumanFood
+		else (
+			district == "CafePlaza"
+			or foodId == "Sandwich"
+			or foodId == "HotDog"
+			or foodId == "WholePizza"
+			or foodId == "BagOfChips"
+			or foodId == "ShinyKey"
+		)
+	local questOwner = if opts then opts.questOwnerUserId else nil
 
 	local part = Instance.new("Part")
 	part.Name = uid
@@ -134,7 +155,11 @@ function WorldManager.spawnFood(
 	part:SetAttribute("FoodId", foodId)
 	part:SetAttribute("District", district)
 	part:SetAttribute("Portions", def.portions)
+	part:SetAttribute("IsHumanFood", isHumanFood)
 	PropModels.decorateFood(part, foodId)
+	if questOwner ~= nil then
+		PropModels.addQuestStashGlow(part, questOwner)
+	end
 	part.Parent = foodFolder
 
 	local entry: ActiveFood = {
@@ -144,6 +169,9 @@ function WorldManager.spawnFood(
 		portionsLeft = def.portions,
 		district = district,
 		carriers = {},
+		isHumanFood = isHumanFood,
+		theftClaimed = false,
+		questOwnerUserId = questOwner,
 	}
 	activeFoods[uid] = entry
 	return entry

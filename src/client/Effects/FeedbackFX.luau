@@ -71,9 +71,43 @@ function FeedbackFX.play(kind: string, position: Vector3, message: string?)
 	elseif kind == "CarAlarm" then
 		spawnFloatingCallout(position, message or "BEEP! BEEP!", Color3.fromRGB(255, 92, 76))
 	elseif kind == "HawkStrike" or kind == "PredatorAlert" then
-		spawnBurst(position, Color3.fromRGB(245, 210, 180), 16)
+		spawnBurst(position, Color3.fromRGB(255, 110, 88), 20)
 		if message then
-			spawnFloatingCallout(position, message, Color3.fromRGB(255, 118, 92))
+			spawnFloatingCallout(position, message, Color3.fromRGB(255, 102, 78))
+		end
+	elseif kind == "RaccoonSwipe" then
+		spawnBurst(position, Color3.fromRGB(230, 236, 248), 18)
+		if message then
+			spawnFloatingCallout(position, message, Color3.fromRGB(255, 220, 108))
+		end
+	elseif kind == "PredatorRetreat" then
+		spawnBurst(position, Color3.fromRGB(255, 214, 92), 26)
+		if message then
+			spawnFloatingCallout(position, message, Color3.fromRGB(118, 255, 148))
+		end
+	elseif kind == "FoodTheft" then
+		spawnBurst(position, Color3.fromRGB(255, 216, 78), 18)
+		if message then
+			spawnFloatingCallout(position, message, Color3.fromRGB(255, 226, 92))
+		end
+	elseif kind == "Eat" then
+		spawnBurst(position, Color3.fromRGB(142, 236, 134), 12)
+		if message then
+			spawnFloatingCallout(position, message, Color3.fromRGB(154, 255, 146))
+		end
+	elseif kind == "HumanFumble" then
+		spawnBurst(position, Color3.fromRGB(255, 184, 96), 20)
+		if message then
+			spawnFloatingCallout(position, message, Color3.fromRGB(255, 198, 102))
+		end
+	elseif kind == "TotemTipOff" or kind == "QuestComplete" then
+		spawnBurst(position, Color3.fromRGB(255, 228, 104), 28)
+		if message then
+			spawnFloatingCallout(position, message, Color3.fromRGB(255, 236, 118))
+		end
+	elseif kind == "TotemDenied" then
+		if message then
+			spawnFloatingCallout(position, message, Color3.fromRGB(255, 156, 132))
 		end
 	elseif message then
 		spawnFloatingCallout(position, message, Color3.fromRGB(236, 244, 255))

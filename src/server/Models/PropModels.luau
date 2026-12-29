@@ -3,8 +3,11 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local FoodConfig = require(ReplicatedStorage.Shared.Config.FoodConfig)
+local SpeciesConfig = require(ReplicatedStorage.Shared.Config.SpeciesConfig)
+local TheftLogic = require(ReplicatedStorage.Shared.Simulation.TheftLogic)
 
 export type FoodId = FoodConfig.FoodId
+export type SpeciesId = SpeciesConfig.SpeciesId
 
 local PropModels = {}
 
@@ -1724,6 +1727,676 @@ function PropModels.decorateOpenedContainer(container: BasePart)
 	else
 		decorateOpenedPicnicBasket(container, folder)
 	end
+end
+
+function PropModels.addQuestStashGlow(foodPart: BasePart, ownerUserId: number)
+	foodPart:SetAttribute("QuestStashOwner", ownerUserId)
+	if foodPart:FindFirstChild("QuestStashAroma") then
+		return
+	end
+
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Name = "QuestStashAroma"
+	emitter.Color = ColorSequence.new(Color3.fromRGB(255, 224, 102), Color3.fromRGB(255, 168, 56))
+	emitter.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.35),
+		NumberSequenceKeypoint.new(0.6, 0.7),
+		NumberSequenceKeypoint.new(1, 0.05),
+	})
+	emitter.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.2),
+		NumberSequenceKeypoint.new(1, 1.0),
+	})
+	emitter.Lifetime = NumberRange.new(1.1, 1.9)
+	emitter.Rate = 10
+	emitter.Speed = NumberRange.new(2.2, 4.4)
+	emitter.SpreadAngle = Vector2.new(32, 32)
+	emitter.LightEmission = 0.75
+	emitter.Parent = foodPart
+
+	local light = Instance.new("PointLight")
+	light.Name = "QuestStashLight"
+	light.Color = Color3.fromRGB(255, 212, 92)
+	light.Brightness = 1.6
+	light.Range = 12
+	light.Shadows = false
+	light.Parent = foodPart
+end
+
+local function sculptPigeonBirdseedTotem(cf: CFrame, parent: Instance)
+	local slate = Color3.fromRGB(108, 114, 122)
+	local burlap = Color3.fromRGB(178, 142, 94)
+	local burlapDark = Color3.fromRGB(142, 108, 68)
+	local seedGold = Color3.fromRGB(238, 194, 78)
+	local millet = Color3.fromRGB(246, 214, 112)
+	local sunflower = Color3.fromRGB(58, 54, 52)
+	local terracotta = Color3.fromRGB(186, 98, 64)
+
+	-- Weathered rooftop slate apron
+	addStaticPart({
+		name = "RooftopSeedSlate",
+		size = Vector3.new(6.2, 0.24, 6.2),
+		cframe = cf * CFrame.new(0, 0.12, 0),
+		color = slate,
+		material = Enum.Material.Slate,
+		parent = parent,
+	})
+
+	-- Tipped-over woven burlap birdseed sack spilling golden grain
+	local sackCF = cf
+		* CFrame.new(-1.35, 0.95, -0.85)
+		* CFrame.Angles(math.rad(16), math.rad(28), math.rad(-68))
+	addStaticPart({
+		name = "BurlapSeedSack",
+		size = Vector3.new(1.85, 2.55, 1.45),
+		cframe = sackCF,
+		color = burlap,
+		material = Enum.Material.Fabric,
+		meshType = Enum.MeshType.Sphere,
+		parent = parent,
+	})
+	local collar = addStaticPart({
+		name = "BurlapSackMouth",
+		size = Vector3.new(1.15, 0.55, 1.05),
+		cframe = sackCF * CFrame.new(0, 1.18, 0),
+		color = burlapDark,
+		material = Enum.Material.Fabric,
+		parent = parent,
+	})
+	addSurfaceLabel(collar, Enum.NormalId.Front, "SEED", Color3.fromRGB(68, 44, 24), 0)
+
+	-- Generous spilled birdseed mound & scattered millet/sunflower clusters
+	addStaticPart({
+		name = "GoldenBirdseedMound",
+		size = Vector3.new(3.8, 1.35, 3.4),
+		cframe = cf * CFrame.new(0.45, 0.58, 0.25),
+		color = seedGold,
+		material = Enum.Material.Sand,
+		meshType = Enum.MeshType.Sphere,
+		parent = parent,
+	})
+	addStaticPart({
+		name = "BirdseedCrest",
+		size = Vector3.new(2.4, 1.05, 2.1),
+		cframe = cf * CFrame.new(0.15, 0.92, -0.05),
+		color = millet,
+		material = Enum.Material.Sand,
+		meshType = Enum.MeshType.Sphere,
+		parent = parent,
+	})
+	for i = 1, 10 do
+		local ang = (i - 1) * (math.pi * 2 / 10)
+		local rad = 1.65 + (i % 3) * 0.48
+		addStaticPart({
+			name = `ScatteredSeed_{i}`,
+			size = Vector3.new(0.52, 0.22, 0.42),
+			cframe = cf
+				* CFrame.new(0.4 + math.cos(ang) * rad, 0.28, 0.2 + math.sin(ang) * rad)
+				* CFrame.Angles(0, ang, 0),
+			color = if i % 3 == 0 then sunflower else millet,
+			material = Enum.Material.Sand,
+			meshType = Enum.MeshType.Sphere,
+			parent = parent,
+		})
+	end
+
+	-- Terracotta rooftop bird-bath saucer
+	addStaticPart({
+		name = "TerracottaSaucer",
+		size = Vector3.new(0.36, 1.55, 1.55),
+		cframe = cf * CFrame.new(1.85, 0.36, -1.55) * CFrame.Angles(0, 0, math.rad(90)),
+		color = terracotta,
+		material = Enum.Material.Brick,
+		shape = Enum.PartType.Cylinder,
+		parent = parent,
+	})
+	addStaticPart({
+		name = "SaucerWater",
+		size = Vector3.new(0.14, 1.28, 1.28),
+		cframe = cf * CFrame.new(1.85, 0.50, -1.55) * CFrame.Angles(0, 0, math.rad(90)),
+		color = Color3.fromRGB(122, 198, 236),
+		material = Enum.Material.Glass,
+		reflectance = 0.45,
+		shape = Enum.PartType.Cylinder,
+		parent = parent,
+	})
+end
+
+local function sculptCrowTrinketTotem(cf: CFrame, parent: Instance)
+	local darkSlate = Color3.fromRGB(52, 56, 66)
+	local twigBark = Color3.fromRGB(88, 66, 48)
+	local gold = Color3.fromRGB(246, 202, 68)
+	local chrome = Color3.fromRGB(224, 232, 242)
+	local crimsonCap = Color3.fromRGB(204, 48, 52)
+	local seaGlass = Color3.fromRGB(76, 196, 238)
+
+	addStaticPart({
+		name = "CorniceSlatePedestal",
+		size = Vector3.new(5.8, 0.32, 5.8),
+		cframe = cf * CFrame.new(0, 0.16, 0),
+		color = darkSlate,
+		material = Enum.Material.Slate,
+		parent = parent,
+	})
+
+	-- Woven twig nest ring cradling the murder's shiny treasures
+	for i = 1, 10 do
+		local ang = (i - 1) * (math.pi * 2 / 10)
+		addStaticPart({
+			name = `HoardTwig_{i}`,
+			size = Vector3.new(1.75, 0.32, 0.34),
+			cframe = cf
+				* CFrame.new(math.cos(ang) * 1.95, 0.44, math.sin(ang) * 1.95)
+				* CFrame.Angles(math.rad(8), -ang, math.rad(5)),
+			color = twigBark,
+			material = Enum.Material.Wood,
+			parent = parent,
+		})
+	end
+
+	-- Tilted broken pocket-mirror shard catching the sun
+	addStaticPart({
+		name = "MirrorShard",
+		size = Vector3.new(1.55, 1.95, 0.16),
+		cframe = cf
+			* CFrame.new(-0.55, 1.12, -0.45)
+			* CFrame.Angles(math.rad(-26), math.rad(22), math.rad(14)),
+		color = chrome,
+		material = Enum.Material.Metal,
+		reflectance = 0.82,
+		parent = parent,
+	})
+	addStaticPart({
+		name = "SeaGlassGem",
+		size = Vector3.new(0.75, 1.15, 0.45),
+		cframe = cf
+			* CFrame.new(0.72, 0.82, -0.35)
+			* CFrame.Angles(math.rad(14), math.rad(-32), math.rad(-18)),
+		color = seaGlass,
+		material = Enum.Material.Glass,
+		transparency = 0.22,
+		reflectance = 0.48,
+		parent = parent,
+	})
+
+	-- Ring of bottle caps, coins & brass keys
+	local capColors = { crimsonCap, gold, chrome, Color3.fromRGB(56, 138, 224) }
+	for i = 1, 8 do
+		local ang = (i - 1) * (math.pi * 2 / 8) + 0.2
+		addStaticPart({
+			name = `BottleCap_{i}`,
+			size = Vector3.new(0.18, 0.62, 0.62),
+			cframe = cf
+				* CFrame.new(math.cos(ang) * 1.25, 0.40, math.sin(ang) * 1.25)
+				* CFrame.Angles(math.rad(8), ang, math.rad(90)),
+			color = capColors[((i - 1) % #capColors) + 1],
+			material = Enum.Material.Metal,
+			reflectance = 0.62,
+			shape = Enum.PartType.Cylinder,
+			parent = parent,
+		})
+	end
+	addStaticPart({
+		name = "BrassSkeletonKeyShaft",
+		size = Vector3.new(1.55, 0.16, 0.22),
+		cframe = cf * CFrame.new(0.25, 0.44, 0.68) * CFrame.Angles(0, math.rad(36), 0),
+		color = gold,
+		material = Enum.Material.Metal,
+		reflectance = 0.68,
+		parent = parent,
+	})
+	addStaticPart({
+		name = "BrassSkeletonKeyBow",
+		size = Vector3.new(0.16, 0.58, 0.58),
+		cframe = cf * CFrame.new(-0.38, 0.45, 0.22) * CFrame.Angles(0, math.rad(36), math.rad(90)),
+		color = gold,
+		material = Enum.Material.Metal,
+		reflectance = 0.68,
+		shape = Enum.PartType.Cylinder,
+		parent = parent,
+	})
+end
+
+local function sculptHawkEyrieTotem(cf: CFrame, parent: Instance)
+	local granite = Color3.fromRGB(118, 116, 112)
+	local whitewash = Color3.fromRGB(236, 234, 226)
+	local driftwood = Color3.fromRGB(154, 134, 108)
+	local raptorRust = Color3.fromRGB(148, 76, 42)
+
+	-- Windswept craggy summit boulder & raptor perch spire
+	addStaticPart({
+		name = "EyrieBaseBoulder",
+		size = Vector3.new(5.4, 1.45, 5.2),
+		cframe = cf * CFrame.new(0, 0.65, 0),
+		color = granite,
+		material = Enum.Material.Slate,
+		meshType = Enum.MeshType.Sphere,
+		parent = parent,
+	})
+	addStaticPart({
+		name = "Eyrie LookoutCrag",
+		size = Vector3.new(2.4, 2.65, 2.2),
+		cframe = cf
+			* CFrame.new(-0.45, 1.65, -0.35)
+			* CFrame.Angles(math.rad(-8), math.rad(18), math.rad(10)),
+		color = granite,
+		material = Enum.Material.Slate,
+		parent = parent,
+	})
+	addStaticPart({
+		name = "EyrieWhitewashCap",
+		size = Vector3.new(2.0, 0.35, 1.8),
+		cframe = cf * CFrame.new(-0.42, 2.88, -0.32),
+		color = whitewash,
+		material = Enum.Material.Concrete,
+		meshType = Enum.MeshType.Sphere,
+		parent = parent,
+	})
+
+	-- Interlocked bleached driftwood boughs framing the eyrie bowl
+	for i = 1, 9 do
+		local ang = (i - 1) * (math.pi * 2 / 9)
+		addStaticPart({
+			name = `EyrieDriftwood_{i}`,
+			size = Vector3.new(2.6, 0.44, 0.46),
+			cframe = cf
+				* CFrame.new(math.cos(ang) * 1.85, 1.18 + (i % 2) * 0.16, math.sin(ang) * 1.85)
+				* CFrame.Angles(math.rad(10), -ang + 0.35, math.rad(-12)),
+			color = driftwood,
+			material = Enum.Material.Wood,
+			parent = parent,
+		})
+	end
+
+	-- Tucked red-tailed hawk primary feathers planted in the eyrie
+	for idx, side in { -1, 1 } do
+		addStaticPart({
+			name = `HawkTotemFeather_{idx}`,
+			size = Vector3.new(0.28, 2.15, 0.62),
+			cframe = cf
+				* CFrame.new(1.05 + side * 0.35, 2.05, 0.55)
+				* CFrame.Angles(math.rad(16 * side), math.rad(25), math.rad(-18)),
+			color = if side < 0 then raptorRust else whitewash,
+			material = Enum.Material.Fabric,
+			parent = parent,
+		})
+	end
+end
+
+local function sculptSquirrelTreeNookTotem(cf: CFrame, parent: Instance)
+	local oakBark = Color3.fromRGB(92, 64, 42)
+	local hollowDark = Color3.fromRGB(34, 22, 14)
+	local mossGreen = Color3.fromRGB(84, 152, 64)
+	local acornNut = Color3.fromRGB(164, 98, 44)
+	local acornCap = Color3.fromRGB(86, 54, 28)
+	local autumnLeaf = Color3.fromRGB(224, 128, 38)
+
+	-- Carved mossy bark shelf & knot-hole frame projecting out from the giant oak trunk!
+	addStaticPart({
+		name = "TreeNookBarkBracket",
+		size = Vector3.new(5.4, 1.35, 4.8),
+		cframe = cf * CFrame.new(0, 0.65, 0.2),
+		color = oakBark,
+		material = Enum.Material.Wood,
+		parent = parent,
+	})
+	addStaticPart({
+		name = "TreeNookMossCushion",
+		size = Vector3.new(4.8, 0.38, 4.2),
+		cframe = cf * CFrame.new(0, 1.38, 0.25),
+		color = mossGreen,
+		material = Enum.Material.Grass,
+		parent = parent,
+	})
+	addStaticPart({
+		name = "TreeNookHollowHood",
+		size = Vector3.new(4.2, 3.2, 2.1),
+		cframe = cf * CFrame.new(0, 2.65, -1.25),
+		color = oakBark,
+		material = Enum.Material.Wood,
+		meshType = Enum.MeshType.Sphere,
+		parent = parent,
+	})
+	addStaticPart({
+		name = "TreeNookDarkCavity",
+		size = Vector3.new(2.7, 2.2, 0.85),
+		cframe = cf * CFrame.new(0, 2.45, -0.68),
+		color = hollowDark,
+		material = Enum.Material.SmoothPlastic,
+		meshType = Enum.MeshType.Sphere,
+		parent = parent,
+	})
+
+	-- Overflowing golden acorn pyramid inside the tree nook
+	local offsets = {
+		Vector3.new(-0.9, 1.78, 0.1),
+		Vector3.new(0.0, 1.82, -0.05),
+		Vector3.new(0.9, 1.78, 0.15),
+		Vector3.new(-0.45, 1.76, 0.85),
+		Vector3.new(0.55, 1.76, 0.82),
+		Vector3.new(-0.35, 2.34, 0.25),
+		Vector3.new(0.45, 2.34, 0.28),
+		Vector3.new(0.05, 2.82, 0.20),
+	}
+	for i, off in offsets do
+		local nutCF = cf
+			* CFrame.new(off)
+			* CFrame.Angles(math.rad(14 * ((i % 3) - 1)), i * 0.9, math.rad(10))
+		addStaticPart({
+			name = `NookAcornNut_{i}`,
+			size = Vector3.new(0.78, 0.96, 0.78),
+			cframe = nutCF,
+			color = acornNut,
+			material = Enum.Material.SmoothPlastic,
+			meshType = Enum.MeshType.Sphere,
+			parent = parent,
+		})
+		addStaticPart({
+			name = `NookAcornCap_{i}`,
+			size = Vector3.new(0.86, 0.36, 0.86),
+			cframe = nutCF * CFrame.new(0, 0.38, 0),
+			color = acornCap,
+			material = Enum.Material.Wood,
+			meshType = Enum.MeshType.Sphere,
+			parent = parent,
+		})
+	end
+
+	for i, side in { -1, 1 } do
+		addStaticPart({
+			name = `AutumnOakLeaf_{i}`,
+			size = Vector3.new(1.15, 0.12, 0.68),
+			cframe = cf
+				* CFrame.new(side * 1.65, 1.56, 0.95)
+				* CFrame.Angles(0, side * 0.45, side * 0.12),
+			color = autumnLeaf,
+			material = Enum.Material.Fabric,
+			parent = parent,
+		})
+	end
+end
+
+local function sculptRaccoonDumpsterShrineTotem(cf: CFrame, parent: Instance)
+	local dumpsterGreen = Color3.fromRGB(46, 98, 62)
+	local galvanized = Color3.fromRGB(168, 176, 184)
+	local crateOrange = Color3.fromRGB(206, 108, 42)
+	local lanternGold = Color3.fromRGB(255, 214, 96)
+	local canRed = Color3.fromRGB(214, 54, 58)
+
+	-- Mini alley shrine dumpster overflowing with treasures
+	addStaticPart({
+		name = "ShrineDumpsterTub",
+		size = Vector3.new(4.6, 2.55, 3.3),
+		cframe = cf * CFrame.new(0, 1.28, -0.2),
+		color = dumpsterGreen,
+		material = Enum.Material.Metal,
+		parent = parent,
+	})
+	for _, xOff in { -1.5, 0, 1.5 } do
+		addStaticPart({
+			name = "ShrineDumpsterRib",
+			size = Vector3.new(0.24, 2.35, 3.46),
+			cframe = cf * CFrame.new(xOff, 1.28, -0.2),
+			color = Color3.fromRGB(36, 78, 48),
+			material = Enum.Material.Metal,
+			parent = parent,
+		})
+	end
+
+	-- Upturned alley milk-crate step & glowing firefly mason-jar lantern
+	addStaticPart({
+		name = "AlleyMilkCrate",
+		size = Vector3.new(1.65, 1.35, 1.65),
+		cframe = cf * CFrame.new(-2.15, 0.68, 1.15) * CFrame.Angles(0, math.rad(18), 0),
+		color = crateOrange,
+		material = Enum.Material.Plastic,
+		parent = parent,
+	})
+	addStaticPart({
+		name = "FireflyLanternJar",
+		size = Vector3.new(0.85, 0.72, 0.72),
+		cframe = cf * CFrame.new(-2.15, 1.78, 1.15) * CFrame.Angles(0, 0, math.rad(90)),
+		color = lanternGold,
+		material = Enum.Material.Neon,
+		shape = Enum.PartType.Cylinder,
+		parent = parent,
+	})
+
+	-- Crowned with a gleaming galvanized trash-can lid shield & shiny soda cans!
+	local lidCF = cf
+		* CFrame.new(0.25, 2.88, -0.35)
+		* CFrame.Angles(math.rad(-28), math.rad(14), math.rad(12))
+	addStaticPart({
+		name = "TrashLidCrown",
+		size = Vector3.new(0.26, 2.85, 2.85),
+		cframe = lidCF * CFrame.Angles(0, 0, math.rad(90)),
+		color = galvanized,
+		material = Enum.Material.Metal,
+		reflectance = 0.45,
+		shape = Enum.PartType.Cylinder,
+		parent = parent,
+	})
+	addStaticPart({
+		name = "TrashLidHandle",
+		size = Vector3.new(0.75, 0.28, 0.24),
+		cframe = lidCF * CFrame.new(0, 0.22, 0),
+		color = galvanized,
+		material = Enum.Material.Metal,
+		reflectance = 0.55,
+		parent = parent,
+	})
+
+	for i, xPos in { -1.25, 1.35 } do
+		addStaticPart({
+			name = `CrushedSodaCan_{i}`,
+			size = Vector3.new(0.78, 0.48, 0.48),
+			cframe = cf
+				* CFrame.new(xPos, 2.72, 0.55)
+				* CFrame.Angles(math.rad(14), i * 1.1, math.rad(78)),
+			color = if i == 1 then canRed else galvanized,
+			material = Enum.Material.Metal,
+			reflectance = 0.42,
+			shape = Enum.PartType.Cylinder,
+			parent = parent,
+		})
+	end
+end
+
+local function sculptRatSewerAltarTotem(cf: CFrame, parent: Instance)
+	local sewerBrick = Color3.fromRGB(112, 68, 58)
+	local dampStone = Color3.fromRGB(92, 96, 94)
+	local brassDish = Color3.fromRGB(204, 168, 76)
+	local swissCheese = Color3.fromRGB(252, 206, 64)
+	local cheeseHole = Color3.fromRGB(214, 158, 34)
+	local candleWax = Color3.fromRGB(244, 236, 214)
+	local flameNeon = Color3.fromRGB(255, 184, 62)
+
+	-- Raised mossy sewer-brick altar step & brick alcove arch backstop
+	addStaticPart({
+		name = "SewerAltarDais",
+		size = Vector3.new(5.0, 0.75, 4.4),
+		cframe = cf * CFrame.new(0, 0.38, 0),
+		color = dampStone,
+		material = Enum.Material.Cobblestone,
+		parent = parent,
+	})
+	addStaticPart({
+		name = "SewerAlcoveBackwall",
+		size = Vector3.new(4.4, 2.85, 0.65),
+		cframe = cf * CFrame.new(0, 1.8, -1.75),
+		color = sewerBrick,
+		material = Enum.Material.Brick,
+		parent = parent,
+	})
+
+	-- Upturned giant bottle-cap offering platter
+	addStaticPart({
+		name = "BrassCapPlatter",
+		size = Vector3.new(0.24, 2.65, 2.65),
+		cframe = cf * CFrame.new(0, 0.88, 0.15) * CFrame.Angles(0, 0, math.rad(90)),
+		color = brassDish,
+		material = Enum.Material.Metal,
+		reflectance = 0.45,
+		shape = Enum.PartType.Cylinder,
+		parent = parent,
+	})
+
+	-- Prized wedge of golden Swiss cheese + bread crumbs
+	local cheeseCF = cf * CFrame.new(-0.1, 1.42, 0.15) * CFrame.Angles(0, math.rad(24), 0)
+	local wedge = Instance.new("WedgePart")
+	wedge.Name = "AltarSwissCheeseWedge"
+	wedge.Size = Vector3.new(1.35, 0.92, 1.85)
+	wedge.CFrame = cheeseCF * CFrame.Angles(0, 0, math.rad(90))
+	wedge.Color = swissCheese
+	wedge.Material = Enum.Material.SmoothPlastic
+	wedge.Anchored = true
+	wedge.CanCollide = false
+	applySmoothSurfaces(wedge)
+	wedge.Parent = parent
+
+	for i, hOff in
+		{
+			Vector3.new(-0.25, 0.46, 0.25),
+			Vector3.new(0.22, 0.46, -0.22),
+			Vector3.new(0.05, 0.46, 0.48),
+		}
+	do
+		addStaticPart({
+			name = `SwissDimple_{i}`,
+			size = Vector3.new(0.32, 0.14, 0.32),
+			cframe = cheeseCF * CFrame.new(hOff),
+			color = cheeseHole,
+			material = Enum.Material.SmoothPlastic,
+			meshType = Enum.MeshType.Sphere,
+			parent = parent,
+		})
+	end
+
+	-- Twin flickering wax candle stubs flanking the cheese altar
+	for idx, side in { -1, 1 } do
+		local cH = if side < 0 then 1.25 else 0.95
+		local cx = side * 1.72
+		addStaticPart({
+			name = `SewerCandleStub_{idx}`,
+			size = Vector3.new(cH, 0.46, 0.46),
+			cframe = cf
+				* CFrame.new(cx, 0.75 + cH * 0.5, -0.85)
+				* CFrame.Angles(0, 0, math.rad(90)),
+			color = candleWax,
+			material = Enum.Material.SmoothPlastic,
+			shape = Enum.PartType.Cylinder,
+			parent = parent,
+		})
+		addStaticPart({
+			name = `SewerCandleFlame_{idx}`,
+			size = Vector3.new(0.24, 0.44, 0.24),
+			cframe = cf * CFrame.new(cx, 0.75 + cH + 0.24, -0.85),
+			color = flameNeon,
+			material = Enum.Material.Neon,
+			meshType = Enum.MeshType.Sphere,
+			parent = parent,
+		})
+	end
+end
+
+function PropModels.buildSpeciesTotem(
+	speciesId: SpeciesId,
+	basePos: Vector3,
+	yawDeg: number,
+	parent: Instance,
+	chunkKey: string?
+): Part
+	local def = TheftLogic.getTotemDef(speciesId)
+	local baseCF = CFrame.new(basePos) * CFrame.Angles(0, math.rad(yawDeg), 0)
+	local tint = Color3.fromRGB(def.beaconColor.r, def.beaconColor.g, def.beaconColor.b)
+
+	local anchor = Instance.new("Part")
+	anchor.Name = `Totem_{speciesId}`
+	anchor.Size = Vector3.new(6.4, 3.6, 6.4)
+	anchor.CFrame = baseCF * CFrame.new(0, 1.8, 0)
+	anchor.Anchored = true
+	anchor.CanCollide = true
+	anchor.Transparency = 1
+	applySmoothSurfaces(anchor)
+	anchor:SetAttribute("IsTotem", true)
+	anchor:SetAttribute("TotemSpecies", speciesId)
+	anchor:SetAttribute("TotemName", def.totemName)
+	anchor:SetAttribute("SurfaceKind", "Ledge")
+	if speciesId == "Squirrel" then
+		anchor:SetAttribute("Climbable", true)
+	end
+	if chunkKey ~= nil then
+		anchor:SetAttribute("ChunkKey", chunkKey)
+	end
+	anchor.Parent = parent
+
+	if speciesId == "Pigeon" then
+		sculptPigeonBirdseedTotem(baseCF, anchor)
+	elseif speciesId == "Crow" then
+		sculptCrowTrinketTotem(baseCF, anchor)
+	elseif speciesId == "Hawk" then
+		sculptHawkEyrieTotem(baseCF, anchor)
+	elseif speciesId == "Squirrel" then
+		sculptSquirrelTreeNookTotem(baseCF, anchor)
+	elseif speciesId == "Raccoon" then
+		sculptRaccoonDumpsterShrineTotem(baseCF, anchor)
+	else
+		sculptRatSewerAltarTotem(baseCF, anchor)
+	end
+
+	-- Warm ambient totem aura & floating motes so players spot animal totems organically
+	local light = Instance.new("PointLight")
+	light.Name = "TotemAuraLight"
+	light.Color = tint
+	light.Brightness = 2.0
+	light.Range = 20
+	light.Shadows = false
+	light.Parent = anchor
+
+	local motes = Instance.new("ParticleEmitter")
+	motes.Name = "TotemMotes"
+	motes.Color = ColorSequence.new(tint)
+	motes.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.28),
+		NumberSequenceKeypoint.new(1, 0.04),
+	})
+	motes.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.15),
+		NumberSequenceKeypoint.new(1, 1.0),
+	})
+	motes.Lifetime = NumberRange.new(1.6, 2.8)
+	motes.Rate = 8
+	motes.Speed = NumberRange.new(1.4, 3.0)
+	motes.SpreadAngle = Vector2.new(45, 45)
+	motes.LightEmission = 0.85
+	motes.Parent = anchor
+
+	-- Nearby world-space nameplate above totem
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "TotemBillboard"
+	bb.Size = UDim2.fromOffset(220, 48)
+	bb.StudsOffset = Vector3.new(0, 3.6, 0)
+	bb.MaxDistance = 95
+	bb.AlwaysOnTop = false
+	bb.Parent = anchor
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.fromScale(1, 1)
+	lbl.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
+	lbl.BackgroundTransparency = 0.28
+	lbl.BorderSizePixel = 0
+	lbl.Text = `{def.totemName}\n[{speciesId} Totem — Press F]`
+	lbl.TextColor3 = tint
+	lbl.TextStrokeTransparency = 0.3
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 13
+	lbl.Parent = bb
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 6)
+	corner.Parent = lbl
+
+	return anchor
 end
 
 return PropModels

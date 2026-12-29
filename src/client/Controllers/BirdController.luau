@@ -1,5 +1,6 @@
 --!strict
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
@@ -8,6 +9,7 @@ local Workspace = game:GetService("Workspace")
 local Aerodynamics = require(ReplicatedStorage.Shared.Simulation.Aerodynamics)
 local PerchLogic = require(ReplicatedStorage.Shared.Simulation.PerchLogic)
 local SpeciesConfig = require(ReplicatedStorage.Shared.Config.SpeciesConfig)
+local TreeSDF = require(ReplicatedStorage.Shared.Simulation.TreeSDF)
 local Vec3 = require(ReplicatedStorage.Shared.Simulation.Vec3)
 local WindField = require(ReplicatedStorage.Shared.Simulation.WindField)
 
@@ -41,6 +43,7 @@ export type BirdControllerInstance = typeof(setmetatable(
 	{} :: {
 		rig: Model,
 		root: BasePart,
+		simCFrame: CFrame,
 		species: SpeciesDef,
 		wingState: Aerodynamics.WingState,
 		mode: "Ground" | "Perched" | "Flying",
@@ -80,6 +83,79 @@ local function shortestAngleDiff(target: number, current: number): number
 	return diff
 end
 
+-- Shared client cache of procedural TreeSDF skeletons via O(N_trees) CollectionService tag (zero GetDescendants stalls!)
+local cachedBirdTrees: { TreeSDF.TreeSkeleton } = {}
+local skeletonByTreeInst: { [Instance]: TreeSDF.TreeSkeleton } = {}
+local cachedBirdCity: Instance? = nil
+local cachedBirdEpoch = -1
+
+local function getBirdForestSkeletons(): { TreeSDF.TreeSkeleton }
+	local city = Workspace:FindFirstChild("City")
+	if not city then
+		return {}
+	end
+	local epoch = (city:GetAttribute("StreamedChunkEpoch") or 0) :: number
+	if city ~= cachedBirdCity or epoch ~= cachedBirdEpoch or #cachedBirdTrees == 0 then
+		if city ~= cachedBirdCity then
+			table.clear(skeletonByTreeInst)
+		end
+		cachedBirdCity = city
+		cachedBirdEpoch = epoch
+		table.clear(cachedBirdTrees)
+		local seen: { [Instance]: boolean } = {}
+		for _, inst in CollectionService:GetTagged("SDFTree") do
+			if inst:IsDescendantOf(city) then
+				seen[inst] = true
+				local skel = skeletonByTreeInst[inst]
+				if not skel then
+					local basePos = inst:GetAttribute("TreeBasePos")
+					local height = inst:GetAttribute("TreeHeight")
+					if typeof(basePos) == "Vector3" and typeof(height) == "number" then
+						skel = TreeSDF.buildSkeleton(toVec3(basePos), height)
+						skeletonByTreeInst[inst] = skel
+					end
+				end
+				if skel then
+					cachedBirdTrees[#cachedBirdTrees + 1] = skel
+				end
+			end
+		end
+		for inst in skeletonByTreeInst do
+			if not seen[inst] then
+				skeletonByTreeInst[inst] = nil
+			end
+		end
+	end
+	return cachedBirdTrees
+end
+
+-- Computes the exact top-surface perch position on any Wire, Branch, or Ledge BasePart
+local function computePartPerchPoint(part: BasePart, worldPos: Vector3, birdHalfH: number): Vector3
+	local cf = part.CFrame
+	local lp = cf:PointToObjectSpace(worldPos)
+	local hs = part.Size * 0.5
+	local surfKind = part:GetAttribute("SurfaceKind")
+
+	if surfKind == "Wire" or surfKind == "Branch" then
+		-- Clamp along the longest local axis of the wire/branch cylinder or bar
+		if hs.Z >= hs.X and hs.Z >= hs.Y then
+			local axisPt = cf:PointToWorldSpace(Vector3.new(0, 0, math.clamp(lp.Z, -hs.Z, hs.Z)))
+			return axisPt + Vector3.new(0, math.max(hs.X, hs.Y) + birdHalfH, 0)
+		elseif hs.X >= hs.Y and hs.X >= hs.Z then
+			local axisPt = cf:PointToWorldSpace(Vector3.new(math.clamp(lp.X, -hs.X, hs.X), 0, 0))
+			return axisPt + Vector3.new(0, math.max(hs.Y, hs.Z) + birdHalfH, 0)
+		end
+	end
+
+	-- General Ledge / horizontal top face
+	local topLocal = Vector3.new(
+		math.clamp(lp.X, -hs.X * 0.9, hs.X * 0.9),
+		hs.Y,
+		math.clamp(lp.Z, -hs.Z * 0.9, hs.Z * 0.9)
+	)
+	return cf:PointToWorldSpace(topLocal) + Vector3.new(0, birdHalfH, 0)
+end
+
 function BirdController.new(
 	rig: Model,
 	species: SpeciesDef,
@@ -91,6 +167,7 @@ function BirdController.new(
 	local self = setmetatable({
 		rig = rig,
 		root = root,
+		simCFrame = root.CFrame,
 		species = species,
 		wingState = Aerodynamics.newWingState(species),
 		mode = "Ground" :: "Ground" | "Perched" | "Flying",
@@ -121,6 +198,22 @@ end
 
 function BirdController.addStamina(self: BirdControllerInstance, amount: number)
 	self.wingState.stamina = math.min(self.species.maxStamina, self.wingState.stamina + amount)
+end
+
+function BirdController.applyPredatorHit(
+	self: BirdControllerInstance,
+	predKind: string,
+	knockbackVel: Vector3,
+	staminaLoss: number
+)
+	self.wingState.stamina = math.max(0, self.wingState.stamina - staminaLoss)
+	self.mode = "Flying"
+	self.launchGraceTimer = 0.25
+	self.wingState.bonkTimer = 0.55
+	self.velocity = toVec3(knockbackVel)
+	self.simCFrame = self.simCFrame + Vector3.new(0, 1.5, 0)
+	self.root.CFrame = self.simCFrame
+	self:setStatus(`AMBUSHED BY {string.upper(predKind)}! Flap to escape!`, 2.6)
 end
 
 function BirdController.setStatus(self: BirdControllerInstance, msg: string, duration: number?)
@@ -189,6 +282,9 @@ function BirdController.step(
 	local aero = self.species.aero
 	assert(aero ~= nil, "BirdController requires flyer species")
 
+	-- Ignore delayed server CFrame echo packets; client kinematic simulation is authoritative locally!
+	self.root.CFrame = self.simCFrame
+
 	local safeDt = math.clamp(dt, 1 / 240, 0.08)
 	if self.statusTimer > 0 then
 		self.statusTimer = math.max(0, self.statusTimer - safeDt)
@@ -215,9 +311,14 @@ function BirdController.step(
 	local rollInput = (if UserInputService:IsKeyDown(Enum.KeyCode.D) then 1 else 0)
 		- (if UserInputService:IsKeyDown(Enum.KeyCode.A) then 1 else 0)
 	local tuckHeld = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
-	local flareHeld = UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
+
+	-- Synonymized Flare & Land control: E, C, LeftControl, or RightControl ALL flare wings & extend feet to perch!
+	local flareAndLandHeld = UserInputService:IsKeyDown(Enum.KeyCode.E)
 		or UserInputService:IsKeyDown(Enum.KeyCode.C)
-	local feetExtended = flareHeld or UserInputService:IsKeyDown(Enum.KeyCode.E)
+		or UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
+		or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
+	local flareHeld = flareAndLandHeld
+	local feetExtended = flareAndLandHeld
 
 	local rayParams = RaycastParams.new()
 	rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -275,6 +376,7 @@ function BirdController.step(
 			end
 		end
 
+		self.simCFrame = self.root.CFrame
 		self:updateWingAnimation()
 		return {
 			mode = self.mode,
@@ -385,6 +487,99 @@ function BirdController.step(
 	local velVector = toVector3(self.velocity)
 	local displacement = velVector * safeDt
 
+	-- Magnetic / Tolerant Branch & Wire Perch Catch while holding Flare & Land (E / Ctrl / C)!
+	if flareAndLandHeld and self.launchGraceTimer <= 0 and self.wingState.bonkTimer <= 0 then
+		local birdHalfH = self.root.Size.Y * 0.52
+		local catchRadius = if self.species.id == "Hawk" then 5.6 else 4.6
+
+		-- 1. Check nearby Wires, Branches, and Ledges in Workspace
+		local overlap = OverlapParams.new()
+		overlap.FilterType = Enum.RaycastFilterType.Exclude
+		overlap.FilterDescendantsInstances = { self.rig }
+		local nearby = Workspace:GetPartBoundsInRadius(self.root.Position, catchRadius, overlap)
+
+		local bestPerchPos: Vector3? = nil
+		local bestKind: PerchLogic.SurfaceKind? = nil
+		local bestPriority = 0
+		local blockedBySpikes = false
+
+		for _, part in nearby do
+			if
+				part:GetAttribute("DeterrentSpikes") == true
+				and part:GetAttribute("Active") == true
+			then
+				blockedBySpikes = true
+			end
+		end
+
+		for _, part in nearby do
+			if part:GetAttribute("Foliage") == true then
+				continue
+			end
+			local sk = part:GetAttribute("SurfaceKind")
+			if sk == "Wire" or sk == "Branch" or sk == "Ledge" then
+				local prio = if sk == "Wire" then 3 elseif sk == "Branch" then 2 else 1
+				if prio > bestPriority then
+					local kindCast = sk :: PerchLogic.SurfaceKind
+					local eval = PerchLogic.evaluateLanding(
+						self.species,
+						self.velocity,
+						true,
+						kindCast,
+						blockedBySpikes
+					)
+					if eval.outcome == "Perch" then
+						bestPriority = prio
+						bestKind = kindCast
+						bestPerchPos = computePartPerchPoint(part, self.root.Position, birdHalfH)
+					end
+				end
+			end
+		end
+
+		-- 2. Also check analytic TreeSDF branches inside monumental park/street trees!
+		if bestPriority < 2 and not blockedBySpikes then
+			local evalBranch =
+				PerchLogic.evaluateLanding(self.species, self.velocity, true, "Branch", false)
+			if evalBranch.outcome == "Perch" then
+				local branchTop = TreeSDF.findNearestBranchPerch(
+					getBirdForestSkeletons(),
+					toVec3(self.root.Position),
+					catchRadius
+				)
+				if branchTop then
+					bestKind = "Branch" :: PerchLogic.SurfaceKind
+					bestPerchPos = toVector3(branchTop) + Vector3.new(0, birdHalfH, 0)
+				end
+			end
+		end
+
+		if bestPerchPos and bestKind then
+			self.mode = "Perched"
+			self.velocity = Vec3.ZERO
+			self.pitch = 0
+			self.roll = 0
+			self.keyboardPitchOffset = 0
+			self.root.CFrame = CFrame.new(bestPerchPos) * CFrame.Angles(0, self.yaw, 0)
+			self.simCFrame = self.root.CFrame
+			self:setStatus(`Perched cleanly on {bestKind}! (Space to launch)`, 2.2)
+			self.callbacks.onPerch(bestKind)
+			self:updateWingAnimation()
+			return {
+				mode = self.mode,
+				airspeed = 0,
+				stamina = self.wingState.stamina,
+				maxStamina = self.species.maxStamina,
+				wingLoading = 0,
+				stallIntensity = 0,
+				stalled = false,
+				wingModeLabel = "PERCHED",
+				statusMessage = self.statusMessage,
+				bonkTimer = 0,
+			}
+		end
+	end
+
 	-- Collision & Perching sweep (skip ground recapture during the initial 0.35s launch grace!)
 	local hit = if displacement.Magnitude > 0.01 and self.launchGraceTimer <= 0
 		then Workspace:Raycast(
@@ -400,8 +595,9 @@ function BirdController.step(
 		local hasSpikes = hitPart:GetAttribute("DeterrentSpikes") == true
 			and hitPart:GetAttribute("Active") == true
 		local surfKind = (hitPart:GetAttribute("SurfaceKind") or "Ground") :: PerchLogic.SurfaceKind
+		local isWireOrBranch = (surfKind == "Wire" or surfKind == "Branch")
 
-		if isGlass or hit.Normal.Y < 0.45 then
+		if isGlass or (hit.Normal.Y < 0.45 and not (flareAndLandHeld and isWireOrBranch)) then
 			local bonked, bounceVel, tumbleTime =
 				Aerodynamics.computeBonkRecovery(self.velocity, toVec3(hit.Normal), aero)
 			if bonked then
@@ -498,6 +694,7 @@ function BirdController.step(
 		end
 	end
 
+	self.simCFrame = self.root.CFrame
 	self:updateWingAnimation()
 
 	local wingLabel = if self.wingState.bonkTimer > 0

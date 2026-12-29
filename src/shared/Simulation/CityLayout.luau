@@ -1,6 +1,7 @@
 --!strict
 
 local FoodConfig = require("../Config/FoodConfig")
+local SpeciesConfig = require("../Config/SpeciesConfig")
 local Vec3 = require("./Vec3")
 local WindField = require("./WindField")
 local WorldConfig = require("../Config/WorldConfig")
@@ -8,7 +9,16 @@ local WorldConfig = require("../Config/WorldConfig")
 export type Vec3 = Vec3.Vec3
 export type DistrictId = WorldConfig.DistrictId
 export type FoodId = FoodConfig.FoodId
+export type SpeciesId = SpeciesConfig.SpeciesId
 export type WindVolume = WindField.WindVolume
+
+export type TotemPlacement = {
+	speciesId: SpeciesId,
+	x: number,
+	y: number,
+	z: number,
+	yawDeg: number,
+}
 
 export type BlockKind =
 	"GrandPark"
@@ -132,6 +142,30 @@ export type MegaParkSeam = {
 	kind: "Horizontal" | "Vertical" | "Cross",
 }
 
+export type InfiniteChunkPlan = {
+	seed: number,
+	gx: number,
+	gz: number,
+	block: BlockPlan,
+	eastIsParkSeam: boolean,
+	southIsParkSeam: boolean,
+	seIsFourWayPark: boolean,
+	powerEast: boolean,
+	powerSouth: boolean,
+	seamTrees: { TreePlan },
+	foodSpawns: { { x: number, y: number, z: number, district: DistrictId, kind: FoodId } },
+	windVolumes: { WindVolume },
+	stormGrate: { x: number, y: number, z: number, district: DistrictId }?,
+	parkedCar: CarPlan?,
+	movingCar: CarPlan?,
+	humanLoop: { waypoints: { Vec3 }, district: DistrictId }?,
+	catPatrol: { Vec3 }?,
+	dogPatrol: { Vec3 }?,
+	glassRoute: { startPos: Vec3, endPos: Vec3, district: DistrictId }?,
+	pipeCourse: { PipeGatePlan }?,
+	totem: TotemPlacement?,
+}
+
 export type CityPlan = {
 	seed: number,
 	gridRadius: number,
@@ -154,6 +188,7 @@ export type CityPlan = {
 	movingCars: { CarPlan },
 	pipeCourse: { PipeGatePlan },
 	foodSpawns: { { x: number, y: number, z: number, district: DistrictId, kind: FoodId } },
+	totems: { TotemPlacement },
 	spawnPoints: { [string]: { Vec3 } },
 	humanLoops: { { waypoints: { Vec3 }, district: DistrictId } },
 	catPatrols: { { Vec3 } },
@@ -162,6 +197,10 @@ export type CityPlan = {
 }
 
 local CityLayout = {}
+
+CityLayout.BLOCK_SIZE = 380
+CityLayout.ROAD_WIDTH = 76
+CityLayout.CELL_PITCH = 456 -- 380 + 76
 
 type RNG = {
 	state: number,
@@ -336,6 +375,7 @@ function CityLayout.generate(seedInput: number?): CityPlan
 	local windVolumes: { WindVolume } = {}
 	local foodSpawns: { { x: number, y: number, z: number, district: DistrictId, kind: FoodId } } =
 		{}
+	local totems: { TotemPlacement } = {}
 	local stormGrates: { { x: number, y: number, z: number, district: DistrictId } } = {}
 	local humanLoops: { { waypoints: { Vec3 }, district: DistrictId } } = {}
 	local catPatrols: { { Vec3 } } = {}
@@ -464,6 +504,16 @@ function CityLayout.generate(seedInput: number?): CityPlan
 					if t <= 2 then
 						-- Spawn right beside a colossal trunk/bough within SDF auto-grab shell!
 						table.insert(spawnPoints.Squirrel, Vec3.new(tx, th * 0.42, tz + 9.5))
+					end
+					if t == 1 and isPrimary then
+						-- Squirrel Totem: Ancient Tree Acorn Nook mounted right on the primary colossal park oak!
+						totems[#totems + 1] = {
+							speciesId = "Squirrel",
+							x = tx,
+							y = 26.0,
+							z = tz + th * 0.045,
+							yawDeg = 0,
+						}
 					end
 				end
 
@@ -597,6 +647,13 @@ function CityLayout.generate(seedInput: number?): CityPlan
 					if i == 1 then
 						table.insert(spawnPoints.Hawk, Vec3.new(b.x, sy + 6, b.z))
 						table.insert(spawnPoints.Pigeon, Vec3.new(b.x, sy + 5, b.z))
+						totems[#totems + 1] = {
+							speciesId = "Hawk",
+							x = b.x + sx * 0.22,
+							y = sy + 2,
+							z = b.z - sz * 0.22,
+							yawDeg = yawDeg,
+						}
 					end
 				end
 				-- If 3 towers, place a monumental plaza tree in the 4th quadrant!
@@ -644,6 +701,20 @@ function CityLayout.generate(seedInput: number?): CityPlan
 				table.insert(block.buildings, b1)
 				table.insert(block.buildings, b2)
 				table.insert(spawnPoints.Crow, Vec3.new(b1.x, b1.sizeY + 5, b1.z))
+				totems[#totems + 1] = {
+					speciesId = "Crow",
+					x = b1.x + b1.sizeX * 0.22,
+					y = b1.sizeY + 2,
+					z = b1.z - b1.sizeZ * 0.22,
+					yawDeg = yawDeg,
+				}
+				totems[#totems + 1] = {
+					speciesId = "Pigeon",
+					x = b2.x + b2.sizeX * 0.22,
+					y = b2.sizeY + 2,
+					z = b2.z - b2.sizeZ * 0.22,
+					yawDeg = yawDeg,
+				}
 
 				local patioX = cx + dirSign * 56
 				local patioZ = cz - 18
@@ -800,6 +871,13 @@ function CityLayout.generate(seedInput: number?): CityPlan
 						district = district,
 					})
 					table.insert(spawnPoints.Raccoon, Vec3.new(cx - 58, 5, cz))
+					totems[#totems + 1] = {
+						speciesId = "Raccoon",
+						x = cx - 42,
+						y = 0.3,
+						z = cz + 18,
+						yawDeg = 180,
+					}
 					table.insert(catPatrols, {
 						Vec3.new(cx - 85, 2, cz - 12),
 						Vec3.new(cx, 2, cz + 12),
@@ -857,6 +935,13 @@ function CityLayout.generate(seedInput: number?): CityPlan
 						district = district,
 					})
 					table.insert(spawnPoints.Raccoon, Vec3.new(cx, 5, cz - 58))
+					totems[#totems + 1] = {
+						speciesId = "Raccoon",
+						x = cx + 18,
+						y = 0.3,
+						z = cz - 42,
+						yawDeg = -90,
+					}
 					table.insert(catPatrols, {
 						Vec3.new(cx - 12, 2, cz - 85),
 						Vec3.new(cx + 12, 2, cz),
@@ -887,6 +972,15 @@ function CityLayout.generate(seedInput: number?): CityPlan
 				)
 				table.insert(block.buildings, bNorth)
 				table.insert(block.buildings, bSouth)
+				if (gx + gz) % 2 == 0 then
+					totems[#totems + 1] = {
+						speciesId = "Pigeon",
+						x = bNorth.x + bNorth.sizeX * 0.22,
+						y = bNorth.sizeY + 2,
+						z = bNorth.z - bNorth.sizeZ * 0.22,
+						yawDeg = yawDeg,
+					}
+				end
 
 				if rng:chance(0.55) then
 					table.insert(
@@ -1128,6 +1222,20 @@ function CityLayout.generate(seedInput: number?): CityPlan
 	end
 	table.insert(spawnPoints.Rat, Vec3.new(innerRoadCoords[2], -11, innerRoadCoords[2]))
 	table.insert(spawnPoints.Rat, Vec3.new(innerRoadCoords[3], -11, innerRoadCoords[3]))
+	totems[#totems + 1] = {
+		speciesId = "Rat",
+		x = innerRoadCoords[2] + 9,
+		y = -13.0,
+		z = innerRoadCoords[2] + 9,
+		yawDeg = -135,
+	}
+	totems[#totems + 1] = {
+		speciesId = "Rat",
+		x = innerRoadCoords[3] - 9,
+		y = -13.0,
+		z = innerRoadCoords[3] - 9,
+		yawDeg = 45,
+	}
 
 	-- ========================================================================
 	-- CITY-WIDE AVENUE & BOULEVARD MOVING TRAFFIC + PARKED LUXURY CARS
@@ -1279,6 +1387,24 @@ function CityLayout.generate(seedInput: number?): CityPlan
 		}
 	end
 
+	-- Guarantee every playable animal has at least 1 species totem in the origin city
+	local hasTotem: { [SpeciesId]: boolean } = {}
+	for _, t in totems do
+		hasTotem[t.speciesId] = true
+	end
+	for _, spId in SpeciesConfig.ORDER do
+		if not hasTotem[spId] then
+			local sp = spawnPoints[spId][1]
+			totems[#totems + 1] = {
+				speciesId = spId,
+				x = sp.x + 12,
+				y = sp.y,
+				z = sp.z,
+				yawDeg = 0,
+			}
+		end
+	end
+
 	return {
 		seed = seed,
 		gridRadius = gridRadius,
@@ -1301,6 +1427,7 @@ function CityLayout.generate(seedInput: number?): CityPlan
 		movingCars = movingCars,
 		pipeCourse = pipeCourse,
 		foodSpawns = foodSpawns,
+		totems = totems,
 		spawnPoints = spawnPoints,
 		humanLoops = humanLoops,
 		catPatrols = catPatrols,
@@ -1347,6 +1474,841 @@ function CityLayout.getGroundY(plan: CityPlan, x: number, z: number): number
 		end
 	end
 	return 0.0
+end
+
+-- ============================================================================
+-- INFINITE DETERMINISTIC CHUNK STREAMING (gx, gz in -inf .. +inf)
+-- ============================================================================
+local macroZoningCache: { [string]: { [string]: BlockKind } } = {}
+
+local function hashCoords(seed: number, a: number, b: number, salt: number): number
+	local h = bit32.bxor(seed % 0xFFFFFFFF, bit32.band(a * 73856093, 0xFFFFFFFF))
+	h = bit32.bxor(h, bit32.band(b * 19349663, 0xFFFFFFFF))
+	h = bit32.bxor(h, salt)
+	if h == 0 then
+		h = 0x9E3779B9
+	end
+	return h
+end
+
+function CityLayout.worldToChunk(x: number, z: number): (number, number)
+	local pitch = CityLayout.CELL_PITCH
+	local gx = math.floor((x + pitch * 0.5) / pitch)
+	local gz = math.floor((z + pitch * 0.5) / pitch)
+	return gx, gz
+end
+
+local function getMacroTable(seed: number, mx: number, mz: number): { [string]: BlockKind }
+	local cacheKey = `{seed}:{mx},{mz}`
+	local cached = macroZoningCache[cacheKey]
+	if cached then
+		return cached
+	end
+
+	local mSeed = hashCoords(seed, mx, mz, 0x5A17C3)
+	local rng = createRNG(mSeed)
+
+	-- Every 5x5 super-cell across the infinite world gets its own 6-block contiguous Mega-Park!
+	local megaWide = rng:chance(0.5)
+	local spanW = if megaWide then 3 else 2
+	local spanH = if megaWide then 2 else 3
+	local startLX = rng:nextInt(-1, 2 - spanW)
+	local startLZ = rng:nextInt(-1, 2 - spanH)
+
+	local megaSet: { [string]: boolean } = {}
+	for dx = 0, spanW - 1 do
+		for dz = 0, spanH - 1 do
+			megaSet[blockKey(startLX + dx, startLZ + dz)] = true
+		end
+	end
+
+	local deck: { BlockKind } = {
+		"GrandPark",
+		"SkyscraperCanyon",
+		"SkyscraperCanyon",
+		"SkyscraperCanyon",
+		"SkyscraperCanyon",
+		"CafeQuarter",
+		"CafeQuarter",
+		"CafeQuarter",
+		"GlazingShowroom",
+		"GlazingShowroom",
+		"IndustrialAlley",
+		"IndustrialAlley",
+		"IndustrialAlley",
+		"IndustrialAlley",
+		"BrownstoneRow",
+		"BrownstoneRow",
+		"BrownstoneRow",
+		"BrownstoneRow",
+		"BrownstoneRow",
+	}
+	shuffle(rng, deck)
+
+	local zoning: { [string]: BlockKind } = {}
+	local cursor = 1
+	for lx = -2, 2 do
+		for lz = -2, 2 do
+			local k = blockKey(lx, lz)
+			if megaSet[k] then
+				zoning[k] = "GrandPark"
+			else
+				zoning[k] = deck[cursor]
+				cursor += 1
+			end
+		end
+	end
+
+	macroZoningCache[cacheKey] = zoning
+	return zoning
+end
+
+function CityLayout.getInfiniteBlockKind(seed: number, gx: number, gz: number): BlockKind
+	local mx = math.floor((gx + 2) / 5)
+	local mz = math.floor((gz + 2) / 5)
+	local lx = gx - mx * 5
+	local lz = gz - mz * 5
+	local zoning = getMacroTable(seed, mx, mz)
+	return zoning[blockKey(lx, lz)] or "BrownstoneRow"
+end
+
+function CityLayout.generateChunk(seed: number, gx: number, gz: number): InfiniteChunkPlan
+	local cSeed = hashCoords(seed, gx, gz, 0xC4019B)
+	local rng = createRNG(cSeed)
+
+	local blockSize = CityLayout.BLOCK_SIZE
+	local cellPitch = CityLayout.CELL_PITCH
+
+	local kind = CityLayout.getInfiniteBlockKind(seed, gx, gz)
+	local district = districtForKind(kind)
+	local cx = gx * cellPitch
+	local cz = gz * cellPitch
+	local yawDeg = rng:nextInt(0, 3) * 90
+
+	local block: BlockPlan = {
+		gx = gx,
+		gz = gz,
+		centerX = cx,
+		centerZ = cz,
+		kind = kind,
+		district = district,
+		yawDeg = yawDeg,
+		isPrimaryPark = (gx == 0 and gz == 0 and kind == "GrandPark"),
+		buildings = {},
+		trees = {},
+		benches = {},
+		lamps = {},
+		fountains = {},
+		birdFeeders = {},
+		picnics = {},
+		bistros = {},
+		planters = {},
+		hotDogCarts = {},
+		dumpsters = {},
+		pallets = {},
+		showroom = nil,
+		alley = nil,
+	}
+
+	local foodSpawns: { { x: number, y: number, z: number, district: DistrictId, kind: FoodId } } =
+		{}
+	local windVolumes: { WindVolume } = {}
+	local seamTrees: { TreePlan } = {}
+	local humanLoop: { waypoints: { Vec3 }, district: DistrictId }? = nil
+	local catPatrol: { Vec3 }? = nil
+	local dogPatrol: { Vec3 }? = nil
+	local glassRoute: { startPos: Vec3, endPos: Vec3, district: DistrictId }? = nil
+	local bSeq = 0
+
+	local function makeChunkBuilding(
+		prefix: string,
+		bx: number,
+		bz: number,
+		sx: number,
+		sy: number,
+		sz: number,
+		forceThermal: boolean?
+	): BuildingPlan
+		bSeq += 1
+		return {
+			name = `{prefix}_{gx}_{gz}_{bSeq}`,
+			x = bx,
+			z = bz,
+			sizeX = sx,
+			sizeY = sy,
+			sizeZ = sz,
+			color = BRICK_PALETTES[rng:nextInt(1, #BRICK_PALETTES)],
+			trimColor = TRIM_PALETTES[rng:nextInt(1, #TRIM_PALETTES)],
+			district = district,
+			frontDir = FRONT_DIRS[rng:nextInt(1, #FRONT_DIRS)],
+			hasWaterTower = sy >= 90 and rng:chance(0.55),
+			hasFireEscape = rng:chance(0.65),
+			hasThermal = if forceThermal ~= nil then forceThermal else rng:chance(0.55),
+		}
+	end
+
+	if kind == "GrandPark" then
+		block.fountains[#block.fountains + 1] = {
+			x = cx,
+			y = 0.5,
+			z = cz,
+			yawDeg = yawDeg,
+			district = district,
+		}
+		local outerCount = rng:nextInt(7, 8)
+		for t = 1, outerCount do
+			local angle = (t - 1) * (math.pi * 2 / outerCount) + rng:nextRange(-0.18, 0.18)
+			local radius = rng:nextRange(108, 162)
+			local tx = cx + math.cos(angle) * radius
+			local tz = cz + math.sin(angle) * radius
+			local th = rng:nextRange(148, 224)
+			block.trees[#block.trees + 1] =
+				{ x = tx, y = 0.5, z = tz, height = th, district = district }
+			if t % 2 == 1 then
+				foodSpawns[#foodSpawns + 1] = {
+					x = tx + 10,
+					y = 1.4,
+					z = tz + 10,
+					district = district,
+					kind = "Acorn",
+				}
+			end
+		end
+		for t = 1, 3 do
+			local angle = (t - 1) * (math.pi * 2 / 3) + math.rad(yawDeg) + 0.4
+			local radius = rng:nextRange(58, 78)
+			block.trees[#block.trees + 1] = {
+				x = cx + math.cos(angle) * radius,
+				y = 0.5,
+				z = cz + math.sin(angle) * radius,
+				height = rng:nextRange(172, 232),
+				district = district,
+			}
+		end
+		for b = 1, 4 do
+			local bAngle = (b - 1) * (math.pi * 0.5) + math.rad(yawDeg)
+			block.benches[#block.benches + 1] = {
+				x = cx + math.cos(bAngle) * 38,
+				y = 0.5,
+				z = cz + math.sin(bAngle) * 38,
+				yawDeg = math.deg(bAngle) + 90,
+				district = district,
+			}
+			block.lamps[#block.lamps + 1] = {
+				x = cx + math.cos(bAngle + 0.4) * 32,
+				y = 0.5,
+				z = cz + math.sin(bAngle + 0.4) * 32,
+				yawDeg = 0,
+				district = district,
+			}
+		end
+		block.birdFeeders[#block.birdFeeders + 1] = {
+			x = cx + 44,
+			y = 0.5,
+			z = cz - 44,
+			yawDeg = 0,
+			district = district,
+		}
+		block.picnics[#block.picnics + 1] = {
+			x = cx - 52,
+			y = 0.65,
+			z = cz - 48,
+			yawDeg = yawDeg,
+			district = district,
+		}
+		foodSpawns[#foodSpawns + 1] =
+			{ x = cx - 48, y = 1.6, z = cz - 44, district = district, kind = "BagOfChips" }
+		foodSpawns[#foodSpawns + 1] =
+			{ x = cx + 32, y = 4.7, z = cz + 8, district = district, kind = "Sandwich" }
+
+		humanLoop = {
+			district = district,
+			waypoints = {
+				Vec3.new(cx - 48, 3, cz - 48),
+				Vec3.new(cx + 48, 3, cz - 48),
+				Vec3.new(cx + 48, 3, cz + 48),
+				Vec3.new(cx - 48, 3, cz + 48),
+			},
+		}
+		if rng:chance(0.55) then
+			dogPatrol = {
+				Vec3.new(cx - 75, 3, cz),
+				Vec3.new(cx, 3, cz - 75),
+				Vec3.new(cx + 75, 3, cz),
+				Vec3.new(cx, 3, cz + 75),
+			}
+		end
+	elseif kind == "SkyscraperCanyon" then
+		local offsets = {
+			{ dx = -84, dz = -84 },
+			{ dx = 84, dz = -84 },
+			{ dx = -84, dz = 84 },
+			{ dx = 84, dz = 84 },
+		}
+		shuffle(rng, offsets)
+		local towerCount = rng:nextInt(3, 4)
+		for i = 1, towerCount do
+			local off = offsets[i]
+			block.buildings[#block.buildings + 1] = makeChunkBuilding(
+				"Skyscraper",
+				cx + off.dx,
+				cz + off.dz,
+				rng:nextRange(88, 120),
+				rng:nextRange(160, 275),
+				rng:nextRange(88, 120),
+				i <= 2
+			)
+		end
+		if towerCount == 3 then
+			local open = offsets[4]
+			block.trees[#block.trees + 1] = {
+				x = cx + open.dx,
+				y = 0,
+				z = cz + open.dz,
+				height = rng:nextRange(115, 145),
+				district = district,
+			}
+		end
+		windVolumes[#windVolumes + 1] = {
+			id = `CanyonGust_{gx}_{gz}`,
+			kind = "RooftopGust",
+			center = Vec3.new(cx, 115, cz),
+			halfSize = Vec3.new(150, 80, 48),
+			windVector = Vec3.new(rng:nextRange(-26, 26), 6, rng:nextRange(-18, 18)),
+		}
+	elseif kind == "CafeQuarter" then
+		local dirSign = if yawDeg == 0 or yawDeg == 90 then 1 else -1
+		block.buildings[#block.buildings + 1] = makeChunkBuilding(
+			"CafeCorner",
+			cx - dirSign * 86,
+			cz - 76,
+			108,
+			rng:nextRange(88, 138),
+			118,
+			true
+		)
+		block.buildings[#block.buildings + 1] = makeChunkBuilding(
+			"CafeResidence",
+			cx - dirSign * 88,
+			cz + 84,
+			104,
+			rng:nextRange(78, 122),
+			106,
+			false
+		)
+
+		local patioX = cx + dirSign * 64
+		local patioZ = cz - 18
+		local foods: { FoodId } = { "WholePizza", "Sandwich", "FrenchFry", "BagOfChips" }
+		for i = 1, 4 do
+			local tx = patioX + ((i - 1) % 2 - 0.5) * 34
+			local tz = patioZ + (math.floor((i - 1) / 2) - 0.5) * 36
+			block.bistros[#block.bistros + 1] =
+				{ x = tx, y = 0.3, z = tz, yawDeg = 0, district = district }
+			foodSpawns[#foodSpawns + 1] =
+				{ x = tx, y = 7.3, z = tz, district = district, kind = foods[i] }
+		end
+		block.planters[#block.planters + 1] = {
+			x = patioX,
+			y = 0.3,
+			z = patioZ - 40,
+			sx = 56,
+			sz = 4.2,
+			district = district,
+		}
+		local cartX = patioX + dirSign * 16
+		local cartZ = cz + 86
+		block.hotDogCarts[#block.hotDogCarts + 1] =
+			{ x = cartX, y = 0, z = cartZ, yawDeg = yawDeg, district = district }
+		foodSpawns[#foodSpawns + 1] =
+			{ x = cartX, y = 10.2, z = cartZ, district = district, kind = "HotDog" }
+		foodSpawns[#foodSpawns + 1] =
+			{ x = cartX + 4, y = 10.2, z = cartZ, district = district, kind = "ShinyKey" }
+		block.trees[#block.trees + 1] = {
+			x = patioX + dirSign * 48,
+			y = 0,
+			z = cz - 102,
+			height = 126,
+			district = district,
+		}
+		humanLoop = {
+			district = district,
+			waypoints = {
+				Vec3.new(patioX - 30, 3, patioZ - 26),
+				Vec3.new(patioX + 30, 3, patioZ - 26),
+				Vec3.new(cartX, 3, cartZ + 18),
+				Vec3.new(patioX - 24, 3, cartZ),
+			},
+		}
+		if rng:chance(0.45) then
+			dogPatrol = {
+				Vec3.new(patioX - 42, 3, cz + 42),
+				Vec3.new(patioX + 42, 3, cz + 42),
+				Vec3.new(patioX, 3, patioZ - 32),
+			}
+		end
+	elseif kind == "GlazingShowroom" then
+		block.showroom = { x = cx, y = 0, z = cz + 64, yawDeg = 0, district = district }
+		block.buildings[#block.buildings + 1] =
+			makeChunkBuilding("GlazingTower", cx, cz - 78, 196, rng:nextRange(120, 185), 98, true)
+		glassRoute = {
+			startPos = Vec3.new(cx - 95, 3, cz + 124),
+			endPos = Vec3.new(cx + 95, 3, cz + 124),
+			district = district,
+		}
+	elseif kind == "IndustrialAlley" then
+		local alleyAxis: "X" | "Z" = if rng:chance(0.5) then "X" else "Z"
+		local h1 = rng:nextRange(92, 144)
+		local h2 = rng:nextRange(88, 136)
+		if alleyAxis == "X" then
+			block.buildings[#block.buildings + 1] =
+				makeChunkBuilding("AlleyLoftN", cx, cz - 82, 240, h1, 98, true)
+			block.buildings[#block.buildings + 1] =
+				makeChunkBuilding("AlleyLoftS", cx, cz + 82, 240, h2, 98, false)
+			block.alley = {
+				centerX = cx,
+				centerZ = cz,
+				axis = "X",
+				length = 240,
+				width = 60,
+				wallHeight = math.min(h1, h2),
+				district = district,
+			}
+			windVolumes[#windVolumes + 1] = {
+				id = `AlleyTunnel_{gx}_{gz}`,
+				kind = "AlleyTunnel",
+				center = Vec3.new(cx, 36, cz),
+				halfSize = Vec3.new(122, 36, 28),
+				windVector = Vec3.new(if rng:chance(0.5) then 26 else -26, 2.5, 0),
+			}
+			for d = 1, 3 do
+				block.dumpsters[#block.dumpsters + 1] = {
+					x = cx - 80 + (d - 1) * 76,
+					y = 0.3,
+					z = cz + (if d % 2 == 1 then -22 else 22),
+					yawDeg = if d % 2 == 1 then 0 else 180,
+					district = district,
+				}
+			end
+			block.pallets[#block.pallets + 1] = {
+				x = cx + 92,
+				y = 0.3,
+				z = cz - 20,
+				yawDeg = 14,
+				count = 3,
+				district = district,
+			}
+			catPatrol = {
+				Vec3.new(cx - 95, 2, cz - 14),
+				Vec3.new(cx, 2, cz + 14),
+				Vec3.new(cx + 95, 2, cz - 10),
+			}
+			if rng:chance(0.5) then
+				glassRoute = {
+					startPos = Vec3.new(cx - 85, 3, cz),
+					endPos = Vec3.new(cx + 85, 3, cz),
+					district = district,
+				}
+			end
+		else
+			block.buildings[#block.buildings + 1] =
+				makeChunkBuilding("AlleyLoftW", cx - 82, cz, 98, h1, 240, true)
+			block.buildings[#block.buildings + 1] =
+				makeChunkBuilding("AlleyLoftE", cx + 82, cz, 98, h2, 240, false)
+			block.alley = {
+				centerX = cx,
+				centerZ = cz,
+				axis = "Z",
+				length = 240,
+				width = 60,
+				wallHeight = math.min(h1, h2),
+				district = district,
+			}
+			windVolumes[#windVolumes + 1] = {
+				id = `AlleyTunnel_{gx}_{gz}`,
+				kind = "AlleyTunnel",
+				center = Vec3.new(cx, 36, cz),
+				halfSize = Vec3.new(28, 36, 122),
+				windVector = Vec3.new(0, 2.5, if rng:chance(0.5) then 26 else -26),
+			}
+			for d = 1, 3 do
+				block.dumpsters[#block.dumpsters + 1] = {
+					x = cx + (if d % 2 == 1 then -22 else 22),
+					y = 0.3,
+					z = cz - 80 + (d - 1) * 76,
+					yawDeg = if d % 2 == 1 then 90 else -90,
+					district = district,
+				}
+			end
+			block.pallets[#block.pallets + 1] = {
+				x = cx - 20,
+				y = 0.3,
+				z = cz + 92,
+				yawDeg = -10,
+				count = 3,
+				district = district,
+			}
+			catPatrol = {
+				Vec3.new(cx - 14, 2, cz - 95),
+				Vec3.new(cx + 14, 2, cz),
+				Vec3.new(cx - 10, 2, cz + 95),
+			}
+		end
+	else
+		-- BrownstoneRow
+		block.buildings[#block.buildings + 1] = makeChunkBuilding(
+			"Brownstone",
+			cx - 64,
+			cz - 78,
+			144,
+			rng:nextRange(82, 134),
+			108,
+			rng:chance(0.5)
+		)
+		block.buildings[#block.buildings + 1] = makeChunkBuilding(
+			"RowApartment",
+			cx + 66,
+			cz + 76,
+			140,
+			rng:nextRange(86, 146),
+			110,
+			rng:chance(0.5)
+		)
+		if rng:chance(0.55) then
+			block.buildings[#block.buildings + 1] = makeChunkBuilding(
+				"CornerFlat",
+				cx + 82,
+				cz - 82,
+				98,
+				rng:nextRange(76, 118),
+				98,
+				false
+			)
+		else
+			block.trees[#block.trees + 1] = {
+				x = cx + 84,
+				y = 0,
+				z = cz - 82,
+				height = rng:nextRange(112, 142),
+				district = district,
+			}
+		end
+		local courtX = cx - 84
+		local courtZ = cz + 78
+		block.trees[#block.trees + 1] = {
+			x = courtX,
+			y = 0,
+			z = courtZ,
+			height = rng:nextRange(108, 136),
+			district = district,
+		}
+		block.benches[#block.benches + 1] =
+			{ x = courtX + 26, y = 0, z = courtZ, yawDeg = 90, district = district }
+		foodSpawns[#foodSpawns + 1] = {
+			x = courtX + 26,
+			y = 4.4,
+			z = courtZ,
+			district = district,
+			kind = if rng:chance(0.5) then "Crumb" else "FrenchFry",
+		}
+		if rng:chance(0.45) then
+			catPatrol = {
+				Vec3.new(courtX - 24, 2, courtZ - 24),
+				Vec3.new(courtX + 36, 2, courtZ + 18),
+				Vec3.new(courtX + 10, 2, courtZ + 48),
+			}
+		end
+	end
+
+	-- Edge & SE Intersection neighbor stitching (O(1) deterministic neighbor lookup!)
+	local thisPark = (kind == "GrandPark")
+	local eastPark = (CityLayout.getInfiniteBlockKind(seed, gx + 1, gz) == "GrandPark")
+	local southPark = (CityLayout.getInfiniteBlockKind(seed, gx, gz + 1) == "GrandPark")
+	local seDiagPark = (CityLayout.getInfiniteBlockKind(seed, gx + 1, gz + 1) == "GrandPark")
+
+	local eastIsParkSeam = thisPark and eastPark
+	local southIsParkSeam = thisPark and southPark
+	local seIsFourWayPark = thisPark and eastPark and southPark and seDiagPark
+
+	-- Power lines connect from SE pole East (unless (gx+1,gz) & (gx+1,gz+1) merge into park) and South
+	local eastNeighborFourWay = eastPark
+		and (CityLayout.getInfiniteBlockKind(seed, gx + 2, gz) == "GrandPark")
+		and seDiagPark
+		and (CityLayout.getInfiniteBlockKind(seed, gx + 2, gz + 1) == "GrandPark")
+	local southNeighborFourWay = southPark
+		and seDiagPark
+		and (CityLayout.getInfiniteBlockKind(seed, gx, gz + 2) == "GrandPark")
+		and (CityLayout.getInfiniteBlockKind(seed, gx + 1, gz + 2) == "GrandPark")
+
+	local powerEast = not seIsFourWayPark
+		and not eastNeighborFourWay
+		and not (eastPark and seDiagPark)
+	local powerSouth = not seIsFourWayPark
+		and not southNeighborFourWay
+		and not (southPark and seDiagPark)
+
+	local eastRoadX = cx + cellPitch * 0.5
+	local southRoadZ = cz + cellPitch * 0.5
+
+	if eastIsParkSeam then
+		for _, zOff in { -110, 110 } do
+			seamTrees[#seamTrees + 1] = {
+				x = eastRoadX + rng:nextRange(-10, 10),
+				y = 0.5,
+				z = cz + zOff,
+				height = rng:nextRange(188, 232),
+				district = "CentralPark",
+			}
+		end
+	end
+	if southIsParkSeam then
+		for _, xOff in { -110, 110 } do
+			seamTrees[#seamTrees + 1] = {
+				x = cx + xOff,
+				y = 0.5,
+				z = southRoadZ + rng:nextRange(-10, 10),
+				height = rng:nextRange(188, 232),
+				district = "CentralPark",
+			}
+		end
+	end
+	if seIsFourWayPark then
+		seamTrees[#seamTrees + 1] = {
+			x = eastRoadX,
+			y = 0.5,
+			z = southRoadZ,
+			height = rng:nextRange(238, 248),
+			district = "CentralPark",
+		}
+	end
+
+	local stormGrate: { x: number, y: number, z: number, district: DistrictId }? = nil
+	if not seIsFourWayPark then
+		stormGrate = {
+			x = eastRoadX + 22,
+			y = 0.45,
+			z = southRoadZ - 22,
+			district = "AlleyYard",
+		}
+		if rng:chance(0.45) then
+			foodSpawns[#foodSpawns + 1] = {
+				x = eastRoadX,
+				y = -11.8,
+				z = southRoadZ,
+				district = "AlleyYard",
+				kind = if rng:chance(0.5) then "FrenchFry" else "Crumb",
+			}
+		end
+	end
+
+	local parkedCar: CarPlan? = nil
+	local movingCar: CarPlan? = nil
+	if not southIsParkSeam then
+		if rng:chance(0.55) then
+			parkedCar = {
+				name = `ParkedCar_{gx}_{gz}`,
+				x = cx + rng:nextRange(-70, 70),
+				y = 0.6,
+				z = southRoadZ - 28,
+				axis = "X",
+				facingDir = if (gx + gz) % 2 == 0 then 1 else -1,
+				speed = 0,
+				minCoord = 0,
+				maxCoord = 0,
+				color = CAR_COLORS[rng:nextInt(1, #CAR_COLORS)],
+				targetKind = "ExpensiveCar",
+			}
+		end
+		local dir = if gz % 2 == 0 then 1 else -1
+		movingCar = {
+			name = `MovingCar_{gx}_{gz}`,
+			x = cx,
+			y = 0.6,
+			z = southRoadZ + dir * 14,
+			axis = "X",
+			facingDir = dir,
+			speed = dir * rng:nextRange(48, 66),
+			minCoord = cx - blockSize * 0.48,
+			maxCoord = cx + blockSize * 0.48,
+			color = CAR_COLORS[rng:nextInt(1, #CAR_COLORS)],
+			targetKind = "MovingCar",
+		}
+	elseif not eastIsParkSeam then
+		local dir = if gx % 2 == 0 then 1 else -1
+		movingCar = {
+			name = `MovingCar_{gx}_{gz}`,
+			x = eastRoadX - dir * 14,
+			y = 0.6,
+			z = cz,
+			axis = "Z",
+			facingDir = dir,
+			speed = dir * rng:nextRange(48, 66),
+			minCoord = cz - blockSize * 0.48,
+			maxCoord = cz + blockSize * 0.48,
+			color = CAR_COLORS[rng:nextInt(1, #CAR_COLORS)],
+			targetKind = "MovingCar",
+		}
+	end
+
+	-- Every 5x5 super-cell hosts an aerial 10-Pipe Flappy Bird Course along its central non-park boulevard!
+	local mx = math.floor((gx + 2) / 5)
+	local mz = math.floor((gz + 2) / 5)
+	local lx = gx - mx * 5
+	local lz = gz - mz * 5
+	local pipeCourse: { PipeGatePlan }? = nil
+	if lx == 0 and lz == -2 and not southIsParkSeam then
+		local gates: { PipeGatePlan } = {}
+		local phase = rng:nextRange(0, math.pi * 2)
+		for i = 1, 10 do
+			gates[#gates + 1] = {
+				index = i,
+				x = cx - 162 + (i - 1) * 36,
+				z = southRoadZ,
+				gapY = 72 + math.sin(i * 1.1 + phase) * 18,
+				axis = "X",
+			}
+		end
+		pipeCourse = gates
+	end
+
+	-- Streamed Species Totem placement across unending districts
+	local totem: TotemPlacement? = nil
+	if kind == "GrandPark" and #block.trees > 0 and (gx + gz) % 2 == 0 then
+		local tr = block.trees[1]
+		totem = {
+			speciesId = "Squirrel",
+			x = tr.x,
+			y = 26.0,
+			z = tr.z + tr.height * 0.045,
+			yawDeg = 0,
+		}
+	elseif kind == "SkyscraperCanyon" and #block.buildings > 0 then
+		local b = block.buildings[1]
+		totem = {
+			speciesId = "Hawk",
+			x = b.x + b.sizeX * 0.22,
+			y = b.sizeY + 2,
+			z = b.z - b.sizeZ * 0.22,
+			yawDeg = yawDeg,
+		}
+	elseif kind == "CafeQuarter" and #block.buildings >= 2 then
+		if (gx + gz) % 2 == 0 then
+			local b = block.buildings[1]
+			totem = {
+				speciesId = "Crow",
+				x = b.x + b.sizeX * 0.22,
+				y = b.sizeY + 2,
+				z = b.z - b.sizeZ * 0.22,
+				yawDeg = yawDeg,
+			}
+		else
+			local b = block.buildings[2]
+			totem = {
+				speciesId = "Pigeon",
+				x = b.x + b.sizeX * 0.22,
+				y = b.sizeY + 2,
+				z = b.z - b.sizeZ * 0.22,
+				yawDeg = yawDeg,
+			}
+		end
+	elseif kind == "IndustrialAlley" and block.alley then
+		if block.alley.axis == "X" then
+			totem = {
+				speciesId = "Raccoon",
+				x = cx - 42,
+				y = 0.3,
+				z = cz + 18,
+				yawDeg = 180,
+			}
+		else
+			totem = {
+				speciesId = "Raccoon",
+				x = cx + 18,
+				y = 0.3,
+				z = cz - 42,
+				yawDeg = -90,
+			}
+		end
+	elseif kind == "BrownstoneRow" and #block.buildings > 0 then
+		if (gx + gz) % 2 == 0 then
+			local b = block.buildings[1]
+			totem = {
+				speciesId = "Pigeon",
+				x = b.x + b.sizeX * 0.22,
+				y = b.sizeY + 2,
+				z = b.z - b.sizeZ * 0.22,
+				yawDeg = yawDeg,
+			}
+		elseif not seIsFourWayPark then
+			totem = {
+				speciesId = "Rat",
+				x = eastRoadX + 9,
+				y = -13.0,
+				z = southRoadZ + 9,
+				yawDeg = -135,
+			}
+		end
+	end
+
+	return {
+		seed = seed,
+		gx = gx,
+		gz = gz,
+		block = block,
+		eastIsParkSeam = eastIsParkSeam,
+		southIsParkSeam = southIsParkSeam,
+		seIsFourWayPark = seIsFourWayPark,
+		powerEast = powerEast,
+		powerSouth = powerSouth,
+		seamTrees = seamTrees,
+		foodSpawns = foodSpawns,
+		windVolumes = windVolumes,
+		stormGrate = stormGrate,
+		parkedCar = parkedCar,
+		movingCar = movingCar,
+		humanLoop = humanLoop,
+		catPatrol = catPatrol,
+		dogPatrol = dogPatrol,
+		glassRoute = glassRoute,
+		pipeCourse = pipeCourse,
+		totem = totem,
+	}
+end
+
+function CityLayout.getInfiniteGroundY(seed: number, x: number, z: number): number
+	local pitch = CityLayout.CELL_PITCH
+	local halfBlock = CityLayout.BLOCK_SIZE * 0.5
+	local gx, gz = CityLayout.worldToChunk(x, z)
+	local cx = gx * pitch
+	local cz = gz * pitch
+	local dx = x - cx
+	local dz = z - cz
+
+	local inBlockX = math.abs(dx) <= halfBlock
+	local inBlockZ = math.abs(dz) <= halfBlock
+	local hereKind = CityLayout.getInfiniteBlockKind(seed, gx, gz)
+
+	if inBlockX and inBlockZ then
+		if hereKind == "GrandPark" then
+			return 0.5
+		elseif hereKind == "CafeQuarter" or hereKind == "IndustrialAlley" then
+			return 0.3
+		end
+		return 0.0
+	end
+
+	-- In road/seam band between blocks: check if merged Mega-Park grass seam!
+	local nx = if dx > halfBlock then gx + 1 elseif dx < -halfBlock then gx - 1 else gx
+	local nz = if dz > halfBlock then gz + 1 elseif dz < -halfBlock then gz - 1 else gz
+	if
+		hereKind == "GrandPark"
+		and CityLayout.getInfiniteBlockKind(seed, nx, gz) == "GrandPark"
+		and CityLayout.getInfiniteBlockKind(seed, gx, nz) == "GrandPark"
+		and CityLayout.getInfiniteBlockKind(seed, nx, nz) == "GrandPark"
+	then
+		return 0.5
+	end
+	return 0.6
 end
 
 return CityLayout

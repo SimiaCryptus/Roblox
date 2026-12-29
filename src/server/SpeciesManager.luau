@@ -14,6 +14,7 @@ local SpeciesManager = {}
 
 local playerSpecies: { [Player]: SpeciesId } = {}
 local playerRigs: { [Player]: Model } = {}
+local playerSpawnClock: { [Player]: number } = {}
 local mountedOnBird: { [Player]: Player } = {} -- rider -> carrierBird
 
 local function setCollisionGroupRecursive(model: Instance, groupName: string)
@@ -40,13 +41,14 @@ function SpeciesManager.buildAnimalRig(
 	model:SetAttribute("CarryMass", 0)
 	model:SetAttribute("RiderMass", 0)
 
-	-- Invisible physics/collision root hull; sculpted visual parts weld cleanly via AnimalModels
+	-- Invisible kinematic physics/collision root hull; sculpted visual parts weld cleanly via AnimalModels
 	local root = Instance.new("Part")
 	root.Name = "HumanoidRootPart"
 	root.Size = Vector3.new(vis.bodySize.x, vis.bodySize.y, vis.bodySize.z)
 	root.CFrame = CFrame.new(spawnPos)
 	root.Color = primary
 	root.Material = Enum.Material.SmoothPlastic
+	root.Anchored = true
 	root.Transparency = 1
 	root.CustomPhysicalProperties = PhysicalProperties.new(def.mass, 0.3, 0.1, 1, 1)
 	root.Parent = model
@@ -83,11 +85,6 @@ function SpeciesManager.buildAnimalRig(
 	model.PrimaryPart = root
 	setCollisionGroupRecursive(model, vis.collisionGroup)
 	model.Parent = Workspace
-
-	-- Give controlling player smooth client physics ownership
-	pcall(function()
-		root:SetNetworkOwner(player)
-	end)
 
 	return model
 end
@@ -142,8 +139,35 @@ function SpeciesManager.spawnPlayerAs(
 	playerSpecies[player] = speciesId
 	local rig = SpeciesManager.buildAnimalRig(player, speciesId, spawnPos)
 	playerRigs[player] = rig
+	playerSpawnClock[player] = os.clock()
 	player.Character = rig
 	return true, "Spawned"
+end
+
+function SpeciesManager.isSpawnProtected(player: Player): boolean
+	local t = playerSpawnClock[player]
+	if not t then
+		return false
+	end
+	return (os.clock() - t) < 2.0
+end
+
+function SpeciesManager.applyClientTransform(player: Player, cf: CFrame): boolean
+	local root = SpeciesManager.getRoot(player)
+	if not root then
+		return false
+	end
+	local p = cf.Position
+	-- Reject NaN/Inf or impossible vertical coordinates
+	if p.X ~= p.X or p.Y ~= p.Y or p.Z ~= p.Z or math.abs(p.Y) > 4000 then
+		return false
+	end
+	-- Reject single-packet cross-map teleports (> 450 studs from current server root)
+	if (p - root.Position).Magnitude > 450 then
+		return false
+	end
+	root.CFrame = cf
+	return true
 end
 
 function SpeciesManager.getSpecies(player: Player): SpeciesId
@@ -219,6 +243,7 @@ function SpeciesManager.cleanupPlayer(player: Player)
 	end
 	playerRigs[player] = nil
 	playerSpecies[player] = nil
+	playerSpawnClock[player] = nil
 end
 
 function SpeciesManager.getSlotSummary(): { [string]: { count: number, max: number } }

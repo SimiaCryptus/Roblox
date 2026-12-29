@@ -14,6 +14,7 @@ export type FoodDef = {
 	id: FoodId,
 	displayName: string,
 	mass: number, -- Mass in kg (affects bird flight & lift requirements)
+	theftPoints: number, -- Base points earned for stealing this item
 	nutrition: number, -- Hunger restored per bite
 	staminaRestore: number,
 	portions: number, -- Number of bites before consumed
@@ -31,6 +32,7 @@ FoodConfig.ITEMS = {
 		id = "Crumb",
 		displayName = "Bread Crumb",
 		mass = 0.04,
+		theftPoints = 15,
 		nutrition = 12,
 		staminaRestore = 10,
 		portions = 1,
@@ -44,6 +46,7 @@ FoodConfig.ITEMS = {
 		id = "FrenchFry",
 		displayName = "French Fry",
 		mass = 0.08,
+		theftPoints = 30,
 		nutrition = 18,
 		staminaRestore = 15,
 		portions = 1,
@@ -57,6 +60,7 @@ FoodConfig.ITEMS = {
 		id = "Acorn",
 		displayName = "Acorn",
 		mass = 0.12,
+		theftPoints = 25,
 		nutrition = 22,
 		staminaRestore = 18,
 		portions = 1,
@@ -70,6 +74,7 @@ FoodConfig.ITEMS = {
 		id = "HotDog",
 		displayName = "Hot Dog",
 		mass = 0.42,
+		theftPoints = 75,
 		nutrition = 32,
 		staminaRestore = 25,
 		portions = 3,
@@ -83,6 +88,7 @@ FoodConfig.ITEMS = {
 		id = "Sandwich",
 		displayName = "Deli Sandwich",
 		mass = 0.65,
+		theftPoints = 95,
 		nutrition = 38,
 		staminaRestore = 30,
 		portions = 4,
@@ -96,6 +102,7 @@ FoodConfig.ITEMS = {
 		id = "BagOfChips",
 		displayName = "Bag of Chips",
 		mass = 0.35,
+		theftPoints = 55,
 		nutrition = 24,
 		staminaRestore = 20,
 		portions = 4,
@@ -109,6 +116,7 @@ FoodConfig.ITEMS = {
 		id = "WholePizza",
 		displayName = "Whole Pizza",
 		mass = 1.65, -- Requires ~6 pigeons or 2 hawks or 1 raccoon!
+		theftPoints = 220,
 		nutrition = 45,
 		staminaRestore = 35,
 		portions = 8,
@@ -122,6 +130,7 @@ FoodConfig.ITEMS = {
 		id = "ShinyKey",
 		displayName = "Vendor's Keys",
 		mass = 0.18,
+		theftPoints = 90,
 		nutrition = 0,
 		staminaRestore = 0,
 		portions = 1,

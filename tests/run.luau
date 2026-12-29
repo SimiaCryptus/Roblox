@@ -8,10 +8,12 @@ local Ballistics = require("../src/shared/Simulation/Ballistics")
 local CarryLogic = require("../src/shared/Simulation/CarryLogic")
 local CityLayout = require("../src/shared/Simulation/CityLayout")
 local ClimbLogic = require("../src/shared/Simulation/ClimbLogic")
+local CombatLogic = require("../src/shared/Simulation/CombatLogic")
 local FoodConfig = require("../src/shared/Config/FoodConfig")
 local Hello = require("../src/shared/Hello")
 local PerchLogic = require("../src/shared/Simulation/PerchLogic")
 local SpeciesConfig = require("../src/shared/Config/SpeciesConfig")
+local TheftLogic = require("../src/shared/Simulation/TheftLogic")
 local TreeSDF = require("../src/shared/Simulation/TreeSDF")
 local Vec3 = require("../src/shared/Simulation/Vec3")
 local WindField = require("../src/shared/Simulation/WindField")
@@ -671,6 +673,250 @@ local tests: { TestCase } = {
 			assert(
 				math.abs(Vec3.dot(underAxes.forward, underAxes.right)) < 1e-5,
 				"Forward orthogonal to right"
+			)
+		end,
+	},
+	{
+		name = "CityLayout.generateChunk supports unending world coordinates with Mega-Parks and sewers",
+		fn = function()
+			local seed = 777123
+			-- Far-flung chunk coordinates millions of studs away from origin
+			local c1 = CityLayout.generateChunk(seed, 42, -87)
+			local c1Repeat = CityLayout.generateChunk(seed, 42, -87)
+			local cFar = CityLayout.generateChunk(seed, 10000, -10000)
+
+			assert(c1.block.kind == c1Repeat.block.kind, "Infinite chunks must be deterministic")
+			assert(
+				math.abs(cFar.block.centerX - 10000 * CityLayout.CELL_PITCH) < 1e-3,
+				"Chunk at gx=10000 must sit at 4,560,000 studs X"
+			)
+
+			-- Every distant 5x5 super-cell (e.g. mx=50, mz=-30 -> gx=248..252, gz=-152..-148) gets its own 6-block Mega-Park!
+			local parkCount = 0
+			for gx = 248, 252 do
+				for gz = -152, -148 do
+					if CityLayout.getInfiniteBlockKind(seed, gx, gz) == "GrandPark" then
+						parkCount += 1
+					end
+				end
+			end
+			assert(
+				parkCount == 7,
+				`Expected 7 GrandPark blocks in distant 5x5 super-cell, got {parkCount}`
+			)
+
+			local gY = CityLayout.getInfiniteGroundY(seed, 4560000, -4560000)
+			assert(gY >= 0 and gY <= 0.6, `Expected valid ground Y at 4.56M studs, got {gY}`)
+		end,
+	},
+	{
+		name = "Unified flare-and-land brakes brisk cruise speed into clean wire and branch perches",
+		fn = function()
+			local pigeon = SpeciesConfig.get("Pigeon")
+			local state = Aerodynamics.newWingState(pigeon)
+			local vel = Vec3.new(0, -14, -72) -- Fast descending approach
+			local pos = Vec3.new(0, 50, 0)
+
+			-- Hold unified Flare & Land (flareHeld = true, feetExtended = true) for 0.75s
+			for _ = 1, 45 do
+				local res = Aerodynamics.step(pigeon, state, {
+					position = pos,
+					velocity = vel,
+					forward = Vec3.FORWARD,
+					up = Vec3.UP,
+					right = Vec3.RIGHT,
+					wind = Vec3.ZERO,
+					payloadMass = 0,
+				}, {
+					flapPressed = false,
+					tuckHeld = false,
+					flareHeld = true,
+					feetExtended = true,
+					pitchInput = 0,
+					rollInput = 0,
+					yawInput = 0,
+				}, 1 / 60)
+				vel = res.newVelocity
+				pos = Vec3.add(pos, Vec3.scale(vel, 1 / 60))
+			end
+
+			local wireEval = PerchLogic.evaluateLanding(pigeon, vel, true, "Wire", false)
+			local branchEval = PerchLogic.evaluateLanding(pigeon, vel, true, "Branch", false)
+			assert(
+				wireEval.outcome == "Perch",
+				`Flared approach should perch cleanly on Wire, got {wireEval.outcome}`
+			)
+			assert(
+				branchEval.outcome == "Perch",
+				`Flared approach should perch cleanly on Branch, got {branchEval.outcome}`
+			)
+
+			-- Verify TreeSDF branch-top ridge finder locates a high branch perch point
+			local tree = TreeSDF.buildSkeleton(Vec3.new(0, 0, 0), 180)
+			local tip = tree.perchTips[1]
+			local perchPt =
+				TreeSDF.findNearestBranchPerch({ tree }, Vec3.add(tip, Vec3.new(0, 2.5, 0)), 5.0)
+			assert(
+				perchPt ~= nil,
+				"findNearestBranchPerch should snap onto nearby SDF branch ridge"
+			)
+		end,
+	},
+	{
+		name = "CombatLogic drives aggressive Cat/Dog knockback and Raccoon fight-back retreats",
+		fn = function()
+			local raccoon = SpeciesConfig.get("Raccoon")
+			local pigeon = SpeciesConfig.get("Pigeon")
+
+			local catState = CombatLogic.newPredatorState("Cat")
+			local dogState = CombatLogic.newPredatorState("Dog")
+			assert(dogState.chaseSpeed >= 40, "Dogs should pursue aggressively at high speed")
+
+			local kbVel, hLoss, sLoss =
+				CombatLogic.computePredatorKnockback("Dog", Vec3.ZERO, Vec3.new(0, 0, 5))
+			assert(
+				kbVel.z > 30 and kbVel.y > 15,
+				"Dog attack must deal strong upward/outward knockback"
+			)
+			assert(hLoss > 0 and sLoss > 0, "Predator hit must drain hunger and stamina")
+
+			-- Pigeon cannot fight back
+			local pigeonTry =
+				CombatLogic.applyRaccoonSwipe(pigeon, Vec3.ZERO, Vec3.new(0, 0, 4), catState)
+			assert(not pigeonTry.hit, "Pigeons must not swipe predators")
+
+			-- Raccoon fights back: 2 swipes defeat Alley Cat and send it retreating!
+			local s1 =
+				CombatLogic.applyRaccoonSwipe(raccoon, Vec3.ZERO, Vec3.new(0, 0, 6), catState)
+			assert(
+				s1.hit and not s1.defeated and catState.stunTimer > 0,
+				"First swipe hits and stuns Cat"
+			)
+			local s2 =
+				CombatLogic.applyRaccoonSwipe(raccoon, Vec3.ZERO, Vec3.new(0, 0, 6), catState)
+			assert(
+				s2.hit and s2.defeated and catState.retreatTimer > 8.0,
+				"Second swipe sends Cat retreating!"
+			)
+
+			-- 3 swipes defeat Aggressive Dog and send it retreating!
+			CombatLogic.applyRaccoonSwipe(raccoon, Vec3.ZERO, Vec3.new(0, 0, 6), dogState)
+			CombatLogic.applyRaccoonSwipe(raccoon, Vec3.ZERO, Vec3.new(0, 0, 6), dogState)
+			local d3 =
+				CombatLogic.applyRaccoonSwipe(raccoon, Vec3.ZERO, Vec3.new(0, 0, 6), dogState)
+			assert(
+				d3.defeated and dogState.retreatTimer > 8.0,
+				"Three Raccoon swipes send Dog retreating!"
+			)
+
+			-- Dogs and Cats must ONLY hit within tight horizontal AND vertical contact reach
+			assert(
+				CombatLogic.isWithinAttackReach(dogState, Vec3.new(0, 2, 0), Vec3.new(4, 3.5, 0)),
+				"Dog should hit ground prey within 5.6 horizontal and 3.8 vertical studs"
+			)
+			assert(
+				not CombatLogic.isWithinAttackReach(
+					dogState,
+					Vec3.new(0, 2, 0),
+					Vec3.new(2, 8.5, 0)
+				),
+				"Dog must NOT hit birds or squirrels flying/climbing 6.5 studs overhead"
+			)
+			assert(
+				not CombatLogic.isWithinAttackReach(dogState, Vec3.new(0, 2, 0), Vec3.new(12, 2, 0)),
+				"Dog must NOT hit distant players"
+			)
+		end,
+	},
+	{
+		name = "TheftLogic scores 3x human pickpocket theft, 2x human food theft, and species-gated totem stash quests",
+		fn = function()
+			local sandwich = FoodConfig.get("Sandwich")
+			local acorn = FoodConfig.get("Acorn")
+			local shinyKey = FoodConfig.get("ShinyKey")
+
+			-- 3.0x daring theft right out of a human's personal space (<= 18 studs)
+			local hotSteal = TheftLogic.computeTheftScore(sandwich, 10.0, true, false, false)
+			assert(
+				hotSteal.multiplier == 3.0 and hotSteal.points == sandwich.theftPoints * 3,
+				`Expected 3x points ({sandwich.theftPoints * 3}), got {hotSteal.points}`
+			)
+			assert(hotSteal.isHotHumanTheft, "Close theft must flag hot human reaction")
+
+			-- 2.0x theft of unattended human food even when human is far away
+			local tableSteal = TheftLogic.computeTheftScore(sandwich, 120.0, true, false, false)
+			assert(
+				tableSteal.multiplier == 2.0 and tableSteal.points == sandwich.theftPoints * 2,
+				"Human food stolen off table should award 2x points"
+			)
+
+			-- 1.0x wild non-human forage far from humans, plus +75 bonus when part of a totem stash!
+			local wildAcorn = TheftLogic.computeTheftScore(acorn, 90.0, false, false, false)
+			assert(wildAcorn.multiplier == 1.0 and wildAcorn.points == acorn.theftPoints)
+			local stashAcorn = TheftLogic.computeTheftScore(acorn, 90.0, false, true, false)
+			assert(
+				stashAcorn.points == acorn.theftPoints + TheftLogic.STASH_ITEM_BONUS,
+				"Totem stash item must add STASH_ITEM_BONUS"
+			)
+
+			-- Crow shiny collector bonus + eat bonus
+			local crowShiny = TheftLogic.computeTheftScore(shinyKey, 100.0, true, false, true)
+			local pigeonShiny = TheftLogic.computeTheftScore(shinyKey, 100.0, true, false, false)
+			assert(crowShiny.points > pigeonShiny.points, "Crows should score higher on shiny loot")
+			assert(TheftLogic.computeEatBonus(sandwich) >= 10, "Eating stolen food awards bonus")
+
+			-- Species-specific totems only tip off their matching animal
+			local okPigeon, _ = TheftLogic.canUseTotem("Pigeon", "Pigeon")
+			local okWrong, wrongHint = TheftLogic.canUseTotem("Raccoon", "Pigeon")
+			assert(okPigeon and not okWrong, "Totems must be gated to their specific animal")
+			assert(#wrongHint > 10, "Wrong species interaction should return a flavor hint")
+
+			-- Every playable species generates valid stash offers 230..420 studs away
+			for _, spId in SpeciesConfig.ORDER do
+				local def = TheftLogic.getTotemDef(spId)
+				assert(def ~= nil and #def.totemName > 0, `Missing totem def for {spId}`)
+				local offer = TheftLogic.generateStashOffer(spId, Vec3.new(10, 50, -20), 3)
+				local dx = offer.targetPos.x - 10
+				local dz = offer.targetPos.z - -20
+				local dist = math.sqrt(dx * dx + dz * dz)
+				assert(
+					dist >= 229 and dist <= 421,
+					`Stash distance for {spId} should be 230..420 st, got {dist}`
+				)
+				assert(#offer.items >= 3 and offer.completionBonus >= 200)
+			end
+		end,
+	},
+	{
+		name = "CityLayout places all 6 species totems in natural habitats across initial and streamed chunks",
+		fn = function()
+			local plan = CityLayout.generate(424242)
+			local bySpecies: { [string]: CityLayout.TotemPlacement } = {}
+			for _, t in plan.totems do
+				bySpecies[t.speciesId] = t
+			end
+			for _, spId in SpeciesConfig.ORDER do
+				assert(bySpecies[spId] ~= nil, `Initial city must include a {spId} totem`)
+			end
+			assert(bySpecies.Pigeon.y > 40, "Pigeon birdseed pile totem should be on a rooftop")
+			assert(bySpecies.Hawk.y > 120, "Hawk eyrie totem should be atop a skyscraper")
+			assert(bySpecies.Squirrel.y >= 20, "Squirrel acorn nook totem should be up on a tree")
+			assert(bySpecies.Raccoon.y < 5, "Raccoon dumpster totem should be in a ground alley")
+			assert(bySpecies.Rat.y < -10, "Rat cheese altar totem should be in the sewer")
+
+			-- Verify streamed infinite chunks also spawn species totems
+			local streamedTotemCount = 0
+			for gx = 3, 7 do
+				for gz = -2, 2 do
+					local chunk = CityLayout.generateChunk(424242, gx, gz)
+					if chunk.totem ~= nil then
+						streamedTotemCount += 1
+					end
+				end
+			end
+			assert(
+				streamedTotemCount >= 8,
+				`Expected streamed chunks to spawn totems, got {streamedTotemCount}`
 			)
 		end,
 	},

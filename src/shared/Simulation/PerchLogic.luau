@@ -17,12 +17,12 @@ export type LandingEvaluation = {
 
 local PerchLogic = {}
 
--- Difficulty multipliers by surface type (narrow wires require much cleaner approaches than broad ground)
+-- Generous surface tolerances when flaring/landing so wire & branch perching feels crisp and intuitive
 local SURFACE_TOLERANCE: { [SurfaceKind]: number } = {
-	Wire = 0.72,
-	Branch = 0.85,
-	Ledge = 1.05,
-	Ground = 1.35,
+	Wire = 1.05,
+	Branch = 1.15,
+	Ledge = 1.25,
+	Ground = 1.40,
 }
 
 function PerchLogic.evaluateLanding(

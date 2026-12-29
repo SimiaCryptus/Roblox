@@ -121,7 +121,7 @@ function Aerodynamics.computeDragCoefficient(
 	local baseParasitic = if tuckActive then aero.cdParasitic * 0.45 else aero.cdParasitic
 	local cd = baseParasitic + induced
 	if flareActive then
-		cd += 0.55 -- Crisp landing airbrake
+		cd += 0.95 -- Strong wing-flare airbrake so holding Flare & Land slows quickly for wires/branches
 	end
 	if stalled then
 		cd += 0.36
@@ -240,9 +240,20 @@ function Aerodynamics.step(
 	end
 	local dragForce = if airspeed > 0.1 then Vec3.scale(Vec3.unit(relVel), -dragMag) else Vec3.ZERO
 
-	-- Active flap thrust & lift pulse (downstroke powers forward speed & climb; feathered upstroke has near-zero penalty)
+	-- Active flap thrust & lift pulse (or active wing-flare braking backbeat when landing!)
 	local thrustForce = Vec3.ZERO
-	if flapDownstroke then
+	if state.flareActive then
+		-- Active flare braking: cushions vertical sink rate and bleeds excess horizontal speed rapidly
+		local horizVel = Vec3.horizontal(relVel)
+		local horizSpd = Vec3.magnitude(horizVel)
+		local brakeBack = if horizSpd > 1.0
+			then Vec3.scale(Vec3.unit(horizVel), -math.min(horizSpd * 1.6, 48) * totalMass)
+			else Vec3.ZERO
+		local sinkCushion = if frame.velocity.y < -8.0
+			then Vec3.new(0, math.min((-frame.velocity.y - 6.0) * 3.2, 56) * totalMass, 0)
+			else Vec3.ZERO
+		thrustForce = Vec3.add(brakeBack, sinkCushion)
+	elseif flapDownstroke then
 		local strokePulse = math.sin(state.flapPhase)
 		local forwardThrust =
 			Vec3.scale(frame.forward, aero.flapThrust * strokePulse * state.extension)

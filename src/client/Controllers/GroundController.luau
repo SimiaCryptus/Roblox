@@ -1,5 +1,6 @@
 --!strict
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
@@ -41,6 +42,7 @@ export type GroundControllerInstance = typeof(setmetatable(
 	{} :: {
 		rig: Model,
 		root: BasePart,
+		simCFrame: CFrame,
 		species: SpeciesDef,
 		velocity: Vec3.Vec3,
 		stamina: number,
@@ -57,6 +59,7 @@ export type GroundControllerInstance = typeof(setmetatable(
 		lastReleasedPart: BasePart?,
 		mountedBirdRoot: BasePart?,
 		jumpQueued: boolean,
+		swipeCooldown: number,
 		statusMessage: string,
 		statusTimer: number,
 		callbacks: GroundCallbacks,
@@ -72,28 +75,46 @@ local function toVector3(v: Vec3.Vec3): Vector3
 	return Vector3.new(v.x, v.y, v.z)
 end
 
--- Client-side cache of procedural TreeSDF skeletons discovered from Workspace.City
+-- Client-side cache of procedural TreeSDF skeletons via O(N_trees) CollectionService tag (zero GetDescendants stalls!)
 local cachedTrees: { TreeSDF.TreeSkeleton } = {}
+local groundSkelByInst: { [Instance]: TreeSDF.TreeSkeleton } = {}
 local cachedCityRef: Instance? = nil
-local cachedTreeFolderCount = -1
+local cachedTreeEpoch = -1
 
 local function getForestSkeletons(): { TreeSDF.TreeSkeleton }
 	local city = Workspace:FindFirstChild("City")
 	if not city then
 		return {}
 	end
-	local descCount = #city:GetChildren()
-	if city ~= cachedCityRef or descCount ~= cachedTreeFolderCount or #cachedTrees == 0 then
+	local epoch = (city:GetAttribute("StreamedChunkEpoch") or 0) :: number
+	if city ~= cachedCityRef or epoch ~= cachedTreeEpoch or #cachedTrees == 0 then
+		if city ~= cachedCityRef then
+			table.clear(groundSkelByInst)
+		end
 		cachedCityRef = city
-		cachedTreeFolderCount = descCount
+		cachedTreeEpoch = epoch
 		table.clear(cachedTrees)
-		for _, inst in city:GetDescendants() do
-			if inst:IsA("Folder") and inst:GetAttribute("IsSDFTree") == true then
-				local basePos = inst:GetAttribute("TreeBasePos")
-				local height = inst:GetAttribute("TreeHeight")
-				if typeof(basePos) == "Vector3" and typeof(height) == "number" then
-					table.insert(cachedTrees, TreeSDF.buildSkeleton(toVec3(basePos), height))
+		local seen: { [Instance]: boolean } = {}
+		for _, inst in CollectionService:GetTagged("SDFTree") do
+			if inst:IsDescendantOf(city) then
+				seen[inst] = true
+				local skel = groundSkelByInst[inst]
+				if not skel then
+					local basePos = inst:GetAttribute("TreeBasePos")
+					local height = inst:GetAttribute("TreeHeight")
+					if typeof(basePos) == "Vector3" and typeof(height) == "number" then
+						skel = TreeSDF.buildSkeleton(toVec3(basePos), height)
+						groundSkelByInst[inst] = skel
+					end
 				end
+				if skel then
+					cachedTrees[#cachedTrees + 1] = skel
+				end
+			end
+		end
+		for inst in groundSkelByInst do
+			if not seen[inst] then
+				groundSkelByInst[inst] = nil
 			end
 		end
 	end
@@ -264,12 +285,15 @@ function GroundController.new(
 
 	local intro = if species.id == "Squirrel"
 		then "Auto-grab trees, branches, walls & wires! Space to leap (or mount birds)!"
-		elseif species.id == "Raccoon" then "Press F near dumpsters or picnic baskets to raid them!"
+		elseif
+			species.id == "Raccoon"
+		then "Press E or Left-Click to fight off Cats & Dogs! Press F to raid dumpsters!"
 		else "Press Q near storm grates to enter/exit the underground sewer network!"
 
 	return setmetatable({
 		rig = rig,
 		root = root,
+		simCFrame = root.CFrame,
 		species = species,
 		velocity = Vec3.ZERO,
 		stamina = species.maxStamina,
@@ -286,6 +310,7 @@ function GroundController.new(
 		lastReleasedPart = nil :: BasePart?,
 		mountedBirdRoot = nil :: BasePart?,
 		jumpQueued = false,
+		swipeCooldown = 0,
 		statusMessage = intro,
 		statusTimer = 4.5,
 		callbacks = callbacks,
@@ -298,6 +323,48 @@ end
 
 function GroundController.addStamina(self: GroundControllerInstance, amount: number)
 	self.stamina = math.min(self.species.maxStamina, self.stamina + amount)
+end
+
+function GroundController.applyPredatorHit(
+	self: GroundControllerInstance,
+	predKind: string,
+	knockbackVel: Vector3,
+	staminaLoss: number
+)
+	self.stamina = math.max(0, self.stamina - staminaLoss)
+	if self.isGrasping then
+		self:releaseGrasp()
+	end
+	self.isGrounded = false
+	self.velocity = toVec3(knockbackVel)
+	self.simCFrame = self.simCFrame + Vector3.new(0, 1.4, 0)
+	self.root.CFrame = self.simCFrame
+	if self.species.ground.canFightPredators then
+		self.statusMessage = `{predKind} attacked! Press E or Click to FIGHT BACK!`
+	else
+		self.statusMessage = `ATTACKED BY {string.upper(predKind)}! Climb or hide!`
+	end
+	self.statusTimer = 2.8
+end
+
+function GroundController.tryRaccoonSwipe(
+	self: GroundControllerInstance,
+	cameraCFrame: CFrame
+): boolean
+	if not self.species.ground.canFightPredators or self.swipeCooldown > 0 then
+		return false
+	end
+	self.swipeCooldown = 0.55
+	local lungeDir = Vector3.new(cameraCFrame.LookVector.X, 0, cameraCFrame.LookVector.Z)
+	if lungeDir.Magnitude > 1e-3 then
+		lungeDir = lungeDir.Unit
+		self.velocity = Vec3.new(lungeDir.X * 26, math.max(self.velocity.y, 8), lungeDir.Z * 26)
+		self.simCFrame = CFrame.lookAt(self.simCFrame.Position, self.simCFrame.Position + lungeDir)
+		self.root.CFrame = self.simCFrame
+	end
+	self.statusMessage = "BANDIT SWIPE!"
+	self.statusTimer = 1.0
+	return true
 end
 
 local function findNearestStormGrate(origin: Vector3, maxHorizDist: number): BasePart?
@@ -326,24 +393,26 @@ function GroundController.tryToggleSewer(self: GroundControllerInstance): boolea
 	if not self.species.ground.canUseSewerGrates then
 		return false
 	end
-	local grate = findNearestStormGrate(self.root.Position, 16)
+	local grate = findNearestStormGrate(self.simCFrame.Position, 16)
 	if not grate then
 		self.statusMessage = "Move closer to a storm grate to enter/exit sewers!"
 		self.statusTimer = 2.0
 		return false
 	end
 
-	local inSewer = self.root.Position.Y < -3
+	local inSewer = self.simCFrame.Position.Y < -3
 	if inSewer then
 		local surfacePos = Vector3.new(grate.Position.X, grate.Position.Y + 1.8, grate.Position.Z)
-		self.root.CFrame = CFrame.new(surfacePos) * (self.root.CFrame - self.root.CFrame.Position)
+		self.simCFrame = CFrame.new(surfacePos) * (self.simCFrame - self.simCFrame.Position)
+		self.root.CFrame = self.simCFrame
 		self.velocity = Vec3.ZERO
 		self.isGrounded = true
 		self.statusMessage = "Emerged from storm drain!"
 		self.statusTimer = 2.0
 	else
 		local sewerPos = Vector3.new(grate.Position.X, -11.8, grate.Position.Z)
-		self.root.CFrame = CFrame.new(sewerPos) * (self.root.CFrame - self.root.CFrame.Position)
+		self.simCFrame = CFrame.new(sewerPos) * (self.simCFrame - self.simCFrame.Position)
+		self.root.CFrame = self.simCFrame
 		self.velocity = Vec3.ZERO
 		self.isGrounded = true
 		self.statusMessage = "Slipped into the sewer! (Press Q near grate to exit)"
@@ -367,6 +436,9 @@ function GroundController.step(
 	dt: number,
 	cameraCFrame: CFrame
 ): GroundTelemetry
+	-- Ignore delayed server CFrame echo packets; client kinematic simulation is authoritative locally!
+	self.root.CFrame = self.simCFrame
+
 	local safeDt = math.clamp(dt, 1 / 240, 0.08)
 	if self.statusTimer > 0 then
 		self.statusTimer = math.max(0, self.statusTimer - safeDt)
@@ -376,6 +448,9 @@ function GroundController.step(
 	end
 	if self.grabReleaseCooldown > 0 then
 		self.grabReleaseCooldown = math.max(0, self.grabReleaseCooldown - safeDt)
+	end
+	if self.swipeCooldown > 0 then
+		self.swipeCooldown = math.max(0, self.swipeCooldown - safeDt)
 	end
 
 	local jumpPressed = self.jumpQueued
@@ -401,6 +476,7 @@ function GroundController.step(
 			local mountCF = self.mountedBirdRoot.CFrame
 				* CFrame.new(0, self.mountedBirdRoot.Size.Y * 0.6 + self.root.Size.Y * 0.5, 0)
 			self.root.CFrame = mountCF
+			self.simCFrame = mountCF
 			return {
 				modeLabel = "AIRBORNE CAVALRY",
 				speed = 40,
@@ -645,6 +721,7 @@ function GroundController.step(
 		end
 
 		if self.isGrasping then
+			self.simCFrame = self.root.CFrame
 			return {
 				modeLabel = self.graspLabel,
 				speed = Vec3.magnitude(self.velocity),
@@ -776,6 +853,8 @@ function GroundController.step(
 			self.root.CFrame = CFrame.new(pos)
 		end
 	end
+
+	self.simCFrame = self.root.CFrame
 
 	local modeLabel = if not self.isGrounded
 		then "LEAPING"
