@@ -26,6 +26,8 @@ export type ActiveFood = {
 	isHumanFood: boolean,
 	theftClaimed: boolean,
 	questOwnerUserId: number?,
+	npcRatCarrierId: number?,
+	npcRatCarrierRoot: BasePart?,
 }
 
 export type SpawnFoodOpts = {
@@ -172,9 +174,53 @@ function WorldManager.spawnFood(
 		isHumanFood = isHumanFood,
 		theftClaimed = false,
 		questOwnerUserId = questOwner,
+		npcRatCarrierId = nil,
+		npcRatCarrierRoot = nil,
 	}
 	activeFoods[uid] = entry
 	return entry
+end
+
+function WorldManager.claimFoodForNPCRat(uid: string, ratId: number, ratRoot: BasePart): boolean
+	local item = activeFoods[uid]
+	if not item or not item.part.Parent or #item.carriers > 0 or item.npcRatCarrierId ~= nil then
+		return false
+	end
+	item.npcRatCarrierId = ratId
+	item.npcRatCarrierRoot = ratRoot
+	item.part:SetAttribute("CarriedByNPCRat", ratId)
+	return true
+end
+
+function WorldManager.releaseFoodFromNPCRat(uid: string, dropPosition: Vector3?)
+	local item = activeFoods[uid]
+	if not item then
+		return
+	end
+	item.npcRatCarrierId = nil
+	item.npcRatCarrierRoot = nil
+	item.part:SetAttribute("CarriedByNPCRat", nil)
+	if item.part.Parent then
+		item.part.Anchored = false
+		if dropPosition then
+			item.part.CFrame = CFrame.new(dropPosition)
+		end
+	end
+end
+
+function WorldManager.takeFoodFromNPCRat(uid: string): number?
+	local item = activeFoods[uid]
+	if not item or item.npcRatCarrierId == nil then
+		return nil
+	end
+	local ratId = item.npcRatCarrierId
+	item.npcRatCarrierId = nil
+	item.npcRatCarrierRoot = nil
+	if item.part.Parent then
+		item.part:SetAttribute("CarriedByNPCRat", nil)
+		item.part.Anchored = false
+	end
+	return ratId
 end
 
 function WorldManager.getFoodByUid(uid: string): ActiveFood?
@@ -356,6 +402,19 @@ function WorldManager.step(
 				item.part.CFrame =
 					item.part.CFrame:Lerp(CFrame.new(targetPos), math.min(1, dt * 12))
 			else
+				item.part.Anchored = false
+			end
+		elseif item.npcRatCarrierRoot ~= nil then
+			local ratRoot = item.npcRatCarrierRoot
+			if ratRoot and ratRoot.Parent and ratRoot:GetAttribute("RatAlive") == true then
+				-- Hold stolen food visibly right in front of the fleeing NPC Rat's jaws!
+				local mouthCF = ratRoot.CFrame * CFrame.new(0, 0.52, -1.22)
+				item.part.Anchored = true
+				item.part.CFrame = item.part.CFrame:Lerp(mouthCF, math.min(1, dt * 20))
+			else
+				item.npcRatCarrierId = nil
+				item.npcRatCarrierRoot = nil
+				item.part:SetAttribute("CarriedByNPCRat", nil)
 				item.part.Anchored = false
 			end
 		else

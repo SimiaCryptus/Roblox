@@ -28,6 +28,7 @@ Protocol.EVENTS = {
 	MountBird = "MountBird", -- squirrel leaping onto a bird
 	DismountBird = "DismountBird",
 	HawkStrike = "HawkStrike", -- hawk talon grab on prey
+	HawkEatRat = "HawkEatRat", -- hawk swoops and eats an NPC street rat
 	RaccoonSwipe = "RaccoonSwipe", -- raccoon fights back against aggressive cats/dogs
 	PredatorAttackHit = "PredatorAttackHit", -- server notifies client of cat/dog bite knockback
 	WorldStateUpdate = "WorldStateUpdate", -- district attention, hawk slots, wind

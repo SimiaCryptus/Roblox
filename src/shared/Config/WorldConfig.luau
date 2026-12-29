@@ -13,6 +13,8 @@ export type AchievementId =
 	| "TrashPandaBrawler"
 	| "InsiderTrading"
 	| "PublicEnemy"
+	| "RaptorStrike"
+	| "HonorAmongThieves"
 
 export type AchievementDef = {
 	id: AchievementId,
@@ -94,6 +96,16 @@ WorldConfig.ACHIEVEMENTS = {
 		id = "PublicEnemy",
 		title = "Public Enemy #1",
 		description = "Rack up 1,000+ points stealing food across the city.",
+	},
+	RaptorStrike = {
+		id = "RaptorStrike",
+		title = "Apex Talons",
+		description = "Swoop down and catch a street rat as a Hawk.",
+	},
+	HonorAmongThieves = {
+		id = "HonorAmongThieves",
+		title = "No Honor Among Thieves",
+		description = "Chase down a food-stealing street rat and re-steal its prize.",
 	},
 } :: { [AchievementId]: AchievementDef }
 

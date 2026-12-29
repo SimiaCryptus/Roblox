@@ -9,6 +9,7 @@ local Ballistics = require(ReplicatedStorage.Shared.Simulation.Ballistics)
 local CityLayout = require(ReplicatedStorage.Shared.Simulation.CityLayout)
 local FoodConfig = require(ReplicatedStorage.Shared.Config.FoodConfig)
 local Protocol = require(ReplicatedStorage.Shared.Net.Protocol)
+local RatNPCAI = require(ReplicatedStorage.Shared.Simulation.RatNPCAI)
 local SpeciesConfig = require(ReplicatedStorage.Shared.Config.SpeciesConfig)
 local TheftLogic = require(ReplicatedStorage.Shared.Simulation.TheftLogic)
 local WindField = require(ReplicatedStorage.Shared.Simulation.WindField)
@@ -332,11 +333,36 @@ remotes[Protocol.EVENTS.InteractFood].OnServerEvent:Connect(
 		if not item or not item.part.Parent then
 			return
 		end
-		if (item.part.Position - root.Position).Magnitude > 14 then
+		if (item.part.Position - root.Position).Magnitude > 16 then
 			return
 		end
 
+		local function checkRatReStealBonus()
+			local stolenRatId = WorldManager.takeFoodFromNPCRat(foodUid)
+			if stolenRatId ~= nil then
+				NPCManager.onRatLootStolenByPlayer(stolenRatId, root.Position)
+				local prog = getProgress(player)
+				prog.score += RatNPCAI.RESTEAL_BONUS_POINTS
+				grantAchievement(player, "HonorAmongThieves")
+				if prog.score >= 1000 then
+					grantAchievement(player, "PublicEnemy")
+				end
+				remotes[Protocol.EVENTS.PlayerStatusUpdate]:FireClient(
+					player,
+					prog.hunger,
+					prog.score,
+					12
+				)
+				broadcastFeedback(
+					"FoodTheft",
+					root.Position,
+					`+{RatNPCAI.RESTEAL_BONUS_POINTS} RE-STOLEN FROM RAT THIEF!`
+				)
+			end
+		end
+
 		if action == "Grab" then
+			checkRatReStealBonus()
 			local ok, isCoop, massPerCarrier =
 				WorldManager.attachCarrier(player, foodUid, SpeciesManager.getSpecies)
 			if ok then
@@ -352,6 +378,7 @@ remotes[Protocol.EVENTS.InteractFood].OnServerEvent:Connect(
 				end
 			end
 		elseif action == "Eat" then
+			checkRatReStealBonus()
 			local foodDef = FoodConfig.get(item.foodId)
 			if foodDef.isEdible then
 				awardFoodTheftIfUnclaimed(player, item, root.Position)
@@ -610,6 +637,36 @@ remotes[Protocol.EVENTS.HawkStrike].OnServerEvent:Connect(function(player: Playe
 			preyRoot.Position,
 			`{player.DisplayName} (Hawk) swooped on {prey.DisplayName}!`
 		)
+	end
+end)
+
+remotes[Protocol.EVENTS.HawkEatRat].OnServerEvent:Connect(function(player: Player, ratId: unknown)
+	if SpeciesManager.getSpecies(player) ~= "Hawk" or typeof(ratId) ~= "number" then
+		return
+	end
+	local hawkRoot = SpeciesManager.getRoot(player)
+	if not hawkRoot then
+		return
+	end
+	local ok, pts, droppedLootName = NPCManager.tryHawkEatRat(ratId, hawkRoot.Position)
+	if ok then
+		local prog = getProgress(player)
+		prog.score += pts
+		prog.hunger = math.min(100, prog.hunger + RatNPCAI.HAWK_EAT_HUNGER)
+		grantAchievement(player, "RaptorStrike")
+		if prog.score >= 1000 then
+			grantAchievement(player, "PublicEnemy")
+		end
+		remotes[Protocol.EVENTS.PlayerStatusUpdate]:FireClient(
+			player,
+			prog.hunger,
+			prog.score,
+			RatNPCAI.HAWK_EAT_STAMINA
+		)
+		local msg = if droppedLootName ~= nil
+			then `+{pts} HAWK CAUGHT THIEF RAT! (Dropped stolen {droppedLootName}!)`
+			else `+{pts} HAWK CAUGHT STREET RAT!`
+		broadcastFeedback("HawkStrike", hawkRoot.Position, msg)
 	end
 end)
 

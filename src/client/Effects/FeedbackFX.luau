@@ -109,6 +109,11 @@ function FeedbackFX.play(kind: string, position: Vector3, message: string?)
 		if message then
 			spawnFloatingCallout(position, message, Color3.fromRGB(255, 156, 132))
 		end
+	elseif kind == "RatTheft" then
+		spawnBurst(position, Color3.fromRGB(255, 176, 72), 16)
+		if message then
+			spawnFloatingCallout(position, message, Color3.fromRGB(255, 206, 88))
+		end
 	elseif message then
 		spawnFloatingCallout(position, message, Color3.fromRGB(236, 244, 255))
 	end

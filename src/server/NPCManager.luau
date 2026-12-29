@@ -1,5 +1,6 @@
 --!strict
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -8,9 +9,11 @@ local AttentionLogic = require(ReplicatedStorage.Shared.Simulation.AttentionLogi
 local CityLayout = require(ReplicatedStorage.Shared.Simulation.CityLayout)
 local CombatLogic = require(ReplicatedStorage.Shared.Simulation.CombatLogic)
 local FoodConfig = require(ReplicatedStorage.Shared.Config.FoodConfig)
+local RatNPCAI = require(ReplicatedStorage.Shared.Simulation.RatNPCAI)
 local SpeciesConfig = require(ReplicatedStorage.Shared.Config.SpeciesConfig)
 local WorldConfig = require(ReplicatedStorage.Shared.Config.WorldConfig)
 local CityBuilder = require(script.Parent.CityBuilder)
+local AnimalModels = require(script.Parent.Models.AnimalModels)
 local NPCModels = require(script.Parent.Models.NPCModels)
 local SpeciesManager = require(script.Parent.SpeciesManager)
 local WorldManager = require(script.Parent.WorldManager)
@@ -63,6 +66,21 @@ type PredatorAgent = {
 	walkPhase: number,
 }
 
+type NPCRatAgent = {
+	ratId: number,
+	chunkKey: string?,
+	model: Model,
+	root: Part,
+	thiefGui: BillboardGui,
+	thiefLabel: TextLabel,
+	rootHalfHeight: number,
+	waypoints: { Vector3 },
+	waypointIdx: number,
+	ai: RatNPCAI.RatAIState,
+	scurryPhase: number,
+	scanAccum: number,
+}
+
 export type PredatorHitCallback = (
 	victim: Player,
 	predKind: "Cat" | "Dog",
@@ -77,10 +95,12 @@ local NPCManager = {}
 local humans: { HumanAgent } = {}
 local deliveryTeams: { GlassDeliveryTeam } = {}
 local predators: { PredatorAgent } = {}
+local npcRats: { NPCRatAgent } = {}
 local cityRef: CityBuilder.CityData? = nil
 local npcRootFolder: Folder? = nil
 local nextHumanId = 100
 local nextGlassTeamId = 100
+local nextRatId = 0
 local onFeedback: ((string, Vector3, string?) -> ())? = nil
 local onPredatorHit: PredatorHitCallback? = nil
 local animClock = 0
@@ -420,10 +440,12 @@ function NPCManager.init(
 	animClock = 0
 	nextHumanId = 100
 	nextGlassTeamId = 100
+	nextRatId = 0
 
 	table.clear(humans)
 	table.clear(deliveryTeams)
 	table.clear(predators)
+	table.clear(npcRats)
 
 	local existing = Workspace:FindFirstChild("CityNPCs")
 	if existing then
@@ -560,6 +582,120 @@ function NPCManager.init(
 			walkPhase = d * 1.2,
 		})
 	end
+
+	-- 4. Spawn 16 Foraging & Food-Stealing NPC Street Rats across parks, cafe patios & alleys (Hawk prey!)
+	local ratRoutes: { { Vector3 } } = {}
+	for _, lp in city.humanLoops do
+		ratRoutes[#ratRoutes + 1] = lp.waypoints
+	end
+	for _, cp in city.catPatrolGroups do
+		ratRoutes[#ratRoutes + 1] = cp
+	end
+	if #ratRoutes > 0 then
+		for r = 1, 16 do
+			local route = ratRoutes[((r - 1) % #ratRoutes) + 1]
+			NPCManager.spawnNPCRatOnRoute(nil, route, (r % #route) + 1, 2.5 + (r % 5) * 1.6)
+		end
+	end
+end
+
+function NPCManager.spawnNPCRatOnRoute(
+	chunkKey: string?,
+	route: { Vector3 },
+	startIdx: number,
+	initialStealDelay: number
+)
+	local folder = npcRootFolder
+	if not folder or #route == 0 then
+		return
+	end
+	nextRatId += 1
+	local rId = nextRatId
+	local ratDef = SpeciesConfig.get("Rat")
+	local rootHalfH = 0.30
+
+	local wp = route[((startIdx - 1) % #route) + 1]
+	local spawnPos =
+		Vector3.new(wp.X + 3.5, getGroundY(wp.X + 3.5, wp.Z - 3.5) + rootHalfH, wp.Z - 3.5)
+
+	local model = Instance.new("Model")
+	model.Name = `StreetRat_{rId}`
+
+	local root = Instance.new("Part")
+	root.Name = "HumanoidRootPart"
+	root.Size = Vector3.new(0.85, 0.65, 1.55)
+	root.CFrame = CFrame.new(spawnPos)
+	root.Anchored = true
+	root.CanCollide = false
+	root.CanQuery = true
+	root.Transparency = 1
+	root.CollisionGroup = "RatHull"
+	root:SetAttribute("NPCRatId", rId)
+	root:SetAttribute("RatAlive", true)
+	root:SetAttribute("CarryingLoot", false)
+	root:SetAttribute("LootName", "")
+	root.Parent = model
+	model.PrimaryPart = root
+
+	AnimalModels.populateRigVisuals(model, root, ratDef)
+	for _, desc in model:GetDescendants() do
+		if desc:IsA("BasePart") then
+			desc.CollisionGroup = "RatHull"
+		end
+	end
+
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "RatThiefBadge"
+	bb.Size = UDim2.fromOffset(210, 42)
+	bb.StudsOffset = Vector3.new(0, 2.0, 0)
+	bb.MaxDistance = 165
+	bb.AlwaysOnTop = false
+	bb.Enabled = false
+	bb.Parent = root
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.fromScale(1, 1)
+	lbl.BackgroundColor3 = Color3.fromRGB(46, 22, 16)
+	lbl.BackgroundTransparency = 0.18
+	lbl.BorderSizePixel = 0
+	lbl.Text = "RAT THIEF!"
+	lbl.TextColor3 = Color3.fromRGB(255, 214, 96)
+	lbl.TextStrokeTransparency = 0.3
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 12
+	lbl.TextWrapped = true
+	lbl.Parent = bb
+
+	local crn = Instance.new("UICorner")
+	crn.CornerRadius = UDim.new(0, 6)
+	crn.Parent = lbl
+
+	CollectionService:AddTag(model, "NPCRat")
+	CollectionService:AddTag(root, "NPCRatRoot")
+	model.Parent = folder
+
+	local offsetRoute: { Vector3 } = {}
+	local offAngle = (rId % 8) * (math.pi * 0.25)
+	local offX = math.cos(offAngle) * 5.5
+	local offZ = math.sin(offAngle) * 5.5
+	for _, pt in route do
+		offsetRoute[#offsetRoute + 1] = Vector3.new(pt.X + offX, pt.Y, pt.Z + offZ)
+	end
+
+	npcRats[#npcRats + 1] = {
+		ratId = rId,
+		chunkKey = chunkKey,
+		model = model,
+		root = root,
+		thiefGui = bb,
+		thiefLabel = lbl,
+		rootHalfHeight = rootHalfH,
+		waypoints = offsetRoute,
+		waypointIdx = (startIdx % #offsetRoute) + 1,
+		ai = RatNPCAI.newState(initialStealDelay),
+		scurryPhase = rId * 1.3,
+		scanAccum = (rId % 5) * 0.12,
+	}
 end
 
 function NPCManager.spawnChunkNPCs(key: string, chunkPlan: CityLayout.InfiniteChunkPlan)
@@ -591,6 +727,7 @@ function NPCManager.spawnChunkNPCs(key: string, chunkPlan: CityLayout.InfiniteCh
 			district = chunkPlan.humanLoop.district,
 			walkPhase = nextHumanId * 0.7,
 		})
+		NPCManager.spawnNPCRatOnRoute(key, wps, 1, 3.0)
 	end
 
 	if chunkPlan.glassRoute then
@@ -656,6 +793,7 @@ function NPCManager.spawnChunkNPCs(key: string, chunkPlan: CityLayout.InfiniteCh
 			pounceHeightBoost = 0,
 			walkPhase = 0,
 		})
+		NPCManager.spawnNPCRatOnRoute(key, pts, 2, 4.0)
 	end
 
 	if chunkPlan.dogPatrol then
@@ -699,6 +837,64 @@ function NPCManager.despawnChunkNPCs(key: string)
 			table.remove(predators, i)
 		end
 	end
+	for i = #npcRats, 1, -1 do
+		local rat = npcRats[i]
+		if rat.chunkKey == key then
+			if rat.ai.carriedFoodUid ~= nil then
+				WorldManager.releaseFoodFromNPCRat(rat.ai.carriedFoodUid, nil)
+			end
+			rat.model:Destroy()
+			table.remove(npcRats, i)
+		end
+	end
+end
+
+local function clearRatThiefVisuals(rat: NPCRatAgent)
+	rat.thiefGui.Enabled = false
+	rat.root:SetAttribute("CarryingLoot", false)
+	rat.root:SetAttribute("LootName", "")
+end
+
+function NPCManager.onRatLootStolenByPlayer(ratId: number, _playerPos: Vector3)
+	for _, rat in npcRats do
+		if rat.ratId == ratId then
+			local ratPos = rat.root.Position
+			clearRatThiefVisuals(rat)
+			RatNPCAI.onFoodStolenBack(rat.ai)
+			local cb = onFeedback
+			if cb then
+				cb("RatTheft", ratPos, "SQUEAK!! Street Rat lost its stolen food!")
+			end
+			return
+		end
+	end
+end
+
+function NPCManager.tryHawkEatRat(ratId: number, hawkPos: Vector3): (boolean, number, string?)
+	for _, rat in npcRats do
+		if rat.ratId == ratId and rat.ai.mode ~= "Eaten" then
+			local ratPos = rat.root.Position
+			if (ratPos - hawkPos).Magnitude > 19.0 then
+				return false, 0, nil
+			end
+
+			local prevLootName = rat.ai.carriedFoodName
+			local pts, droppedUid = RatNPCAI.onEatenByHawk(rat.ai)
+			clearRatThiefVisuals(rat)
+			rat.root:SetAttribute("RatAlive", false)
+
+			if droppedUid ~= nil then
+				local dropPos =
+					Vector3.new(ratPos.X, getGroundY(ratPos.X, ratPos.Z) + 1.5, ratPos.Z)
+				WorldManager.releaseFoodFromNPCRat(droppedUid, dropPos)
+			end
+
+			-- Hide eaten rat underground until its respawn timer completes!
+			rat.root.CFrame = CFrame.new(ratPos.X, -240, ratPos.Z)
+			return true, pts, prevLootName
+		end
+	end
+	return false, 0, nil
 end
 
 function NPCManager.handleRaccoonSwipe(player: Player, attackerPos: Vector3): (number, boolean)
@@ -747,6 +943,26 @@ function NPCManager.handleRaccoonSwipe(player: Player, attackerPos: Vector3): (n
 					then "POW! Raccoon swiped the Dog!"
 					else "SMACK! Raccoon swatted the Cat!"
 				cb("RaccoonSwipe", knockedPos, hitMsg)
+			end
+		end
+	end
+
+	-- Raccoon swipe also startles any nearby food-carrying Street Rat into dropping its stolen loot!
+	for _, rat in npcRats do
+		if rat.ai.mode ~= "Eaten" and (rat.root.Position - attackerPos).Magnitude <= 12.5 then
+			local ratPos = rat.root.Position
+			if rat.ai.carriedFoodUid ~= nil then
+				local droppedUid = rat.ai.carriedFoodUid
+				local dropPos =
+					Vector3.new(ratPos.X, getGroundY(ratPos.X, ratPos.Z) + 1.5, ratPos.Z)
+				WorldManager.releaseFoodFromNPCRat(droppedUid, dropPos)
+			end
+			clearRatThiefVisuals(rat)
+			RatNPCAI.onFoodStolenBack(rat.ai)
+			hitCount += 1
+			local cb = onFeedback
+			if cb then
+				cb("RaccoonSwipe", ratPos, "SQUEAK! Raccoon smacked the Thief Rat's loot loose!")
 			end
 		end
 	end
@@ -1246,6 +1462,164 @@ function NPCManager.step(dt: number)
 			else
 				animateDog(pred.rig, rootCF, pred.walkPhase, isChasing, animClock)
 			end
+		end
+	end
+
+	-- 5. Update Foraging & Food-Stealing NPC Street Rats (Hawk Prey & Chaseable Loot Thieves!)
+	for _, rat in npcRats do
+		local timerRes = RatNPCAI.stepTimers(rat.ai, dt)
+		if timerRes.respawned then
+			local wp = rat.waypoints[rat.waypointIdx]
+			local spawnPos = Vector3.new(wp.X, getGroundY(wp.X, wp.Z) + rat.rootHalfHeight, wp.Z)
+			rat.root.CFrame = CFrame.new(spawnPos)
+			rat.root:SetAttribute("RatAlive", true)
+			clearRatThiefVisuals(rat)
+		end
+		if timerRes.dropExpiredFoodUid ~= nil then
+			local rp = rat.root.Position
+			WorldManager.releaseFoodFromNPCRat(
+				timerRes.dropExpiredFoodUid,
+				Vector3.new(rp.X, getGroundY(rp.X, rp.Z) + 1.4, rp.Z)
+			)
+			clearRatThiefVisuals(rat)
+		end
+
+		if rat.ai.mode == "Eaten" then
+			continue
+		end
+
+		local dSq = nearestPlayerDistSq(rat.root.Position)
+		if dSq > ACTIVE_SIM_RADIUS_SQ then
+			continue
+		end
+		if dSq > FULL_ANIM_RADIUS_SQ and not runCoarseThisFrame then
+			continue
+		end
+		local effDt = if dSq > FULL_ANIM_RADIUS_SQ then dt * 4 else dt
+
+		local curPos = rat.root.Position
+		local curXZ = Vector3.new(curPos.X, 0, curPos.Z)
+
+		-- Verify carried food still exists and wasn't snatched away
+		if rat.ai.mode == "CarryingLoot" then
+			local cUid = rat.ai.carriedFoodUid
+			local cItem = if cUid then WorldManager.getFoodByUid(cUid) else nil
+			if not cItem or not cItem.part.Parent or cItem.npcRatCarrierId ~= rat.ratId then
+				clearRatThiefVisuals(rat)
+				rat.ai.carriedFoodUid = nil
+				rat.ai.carriedFoodName = nil
+				rat.ai.mode = "Scurry"
+				rat.ai.stealCooldown = RatNPCAI.STEAL_COOLDOWN
+			end
+		end
+
+		-- Periodically scan for nearby uncarried food to steal when players are in the area!
+		if rat.ai.mode == "Scurry" and rat.ai.stealCooldown <= 0 and dSq <= FULL_ANIM_RADIUS_SQ then
+			rat.scanAccum += effDt
+			if rat.scanAccum >= 0.65 then
+				rat.scanAccum = 0
+				local candidates: { RatNPCAI.FoodCandidate } = {}
+				for _, item in WorldManager.getAllFoods() do
+					if item.part.Parent then
+						local fp = item.part.Position
+						local dx = fp.X - curPos.X
+						local dz = fp.Z - curPos.Z
+						if
+							dx * dx + dz * dz
+							<= RatNPCAI.STEAL_DETECT_RADIUS * RatNPCAI.STEAL_DETECT_RADIUS
+						then
+							candidates[#candidates + 1] = {
+								uid = item.id,
+								pos = { x = fp.X, y = fp.Y, z = fp.Z },
+								foodDef = FoodConfig.get(item.foodId),
+								isCarried = (#item.carriers > 0 or item.npcRatCarrierId ~= nil),
+							}
+						end
+					end
+				end
+
+				local chosenUid = RatNPCAI.pickBestStealableFood(
+					{ x = curPos.X, y = curPos.Y, z = curPos.Z },
+					candidates
+				)
+				if chosenUid ~= nil then
+					rat.ai.mode = "SeekFood"
+					rat.ai.targetFoodUid = chosenUid
+				else
+					rat.ai.stealCooldown = 2.0
+				end
+			end
+		end
+
+		local targetXZ: Vector3
+		if rat.ai.mode == "SeekFood" then
+			local tUid = rat.ai.targetFoodUid
+			local tItem = if tUid then WorldManager.getFoodByUid(tUid) else nil
+			if
+				not tItem
+				or not tItem.part.Parent
+				or #tItem.carriers > 0
+				or tItem.npcRatCarrierId ~= nil
+			then
+				rat.ai.mode = "Scurry"
+				rat.ai.targetFoodUid = nil
+				rat.ai.stealCooldown = 2.5
+				local wp = rat.waypoints[rat.waypointIdx]
+				targetXZ = Vector3.new(wp.X, 0, wp.Z)
+			else
+				targetXZ = Vector3.new(tItem.part.Position.X, 0, tItem.part.Position.Z)
+				if (targetXZ - curXZ).Magnitude <= RatNPCAI.STEAL_GRAB_RADIUS then
+					if WorldManager.claimFoodForNPCRat(tItem.id, rat.ratId, rat.root) then
+						local fDef = FoodConfig.get(tItem.foodId)
+						RatNPCAI.onGrabbedFood(rat.ai, tItem.id, fDef.displayName)
+						rat.thiefLabel.Text =
+							`RAT THIEF! [{fDef.displayName}]\nChase & Press [F] to Steal!`
+						rat.thiefGui.Enabled = true
+						rat.root:SetAttribute("CarryingLoot", true)
+						rat.root:SetAttribute("LootName", fDef.displayName)
+						local cb = onFeedback
+						if cb then
+							cb(
+								"RatTheft",
+								curPos,
+								`SQUEAK! A Street Rat stole a {fDef.displayName}—chase it!`
+							)
+						end
+					else
+						rat.ai.mode = "Scurry"
+						rat.ai.targetFoodUid = nil
+					end
+				end
+			end
+		else
+			local wp = rat.waypoints[rat.waypointIdx]
+			targetXZ = Vector3.new(wp.X, 0, wp.Z)
+			if (targetXZ - curXZ).Magnitude < 3.5 then
+				rat.waypointIdx = (rat.waypointIdx % #rat.waypoints) + 1
+				local nextWp = rat.waypoints[rat.waypointIdx]
+				targetXZ = Vector3.new(nextWp.X, 0, nextWp.Z)
+			end
+		end
+
+		local speed = RatNPCAI.getMoveSpeed(rat.ai)
+		local diff = targetXZ - curXZ
+		if diff.Magnitude > 0.25 then
+			local dir = diff.Unit
+			local nextXZ = curXZ + dir * math.min(diff.Magnitude, speed * effDt)
+			rat.scurryPhase += effDt * speed * 1.15
+			local hop = if dSq <= FULL_ANIM_RADIUS_SQ
+				then math.abs(math.sin(rat.scurryPhase)) * 0.13
+				else 0
+			local pitchBob = if dSq <= FULL_ANIM_RADIUS_SQ
+				then math.sin(rat.scurryPhase) * 0.09
+				else 0
+			local yawWiggle = if dSq <= FULL_ANIM_RADIUS_SQ
+				then math.cos(rat.scurryPhase * 0.5) * 0.045
+				else 0
+			local stepY = getGroundY(nextXZ.X, nextXZ.Z) + rat.rootHalfHeight + hop
+			local stepPos = Vector3.new(nextXZ.X, stepY, nextXZ.Z)
+			rat.root.CFrame = CFrame.lookAt(stepPos, stepPos + dir)
+				* CFrame.Angles(pitchBob, yawWiggle, 0)
 		end
 	end
 end

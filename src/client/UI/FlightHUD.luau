@@ -1,9 +1,11 @@
 --!strict
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
+local RatNPCAI = require(ReplicatedStorage.Shared.Simulation.RatNPCAI)
 local SpeciesConfig = require(ReplicatedStorage.Shared.Config.SpeciesConfig)
 local TheftLogic = require(ReplicatedStorage.Shared.Simulation.TheftLogic)
 
@@ -48,6 +50,10 @@ local stashBeaconPart: Part? = nil
 local stashPillarPart: Part? = nil
 local stashBeaconBB: BillboardGui? = nil
 local stashBeaconText: TextLabel? = nil
+
+local hawkScopeFrame: Frame? = nil
+local hawkScopeHeader: TextLabel? = nil
+local hawkScopeWasActive = false
 
 local function makeBeaconAnchor(
 	name: string,
@@ -364,6 +370,75 @@ function FlightHUD.init(onSelectSpecies: (SpeciesId) -> ())
 	toast.Visible = false
 	toast.Parent = gui
 	toastLabel = toast
+
+	-- Hawk Raptor Vision Scope Overlay (center fovea reticle + magnification readout)
+	local scopeRoot = Instance.new("Frame")
+	scopeRoot.Name = "HawkRaptorVisionOverlay"
+	scopeRoot.Size = UDim2.fromScale(1, 1)
+	scopeRoot.BackgroundTransparency = 1
+	scopeRoot.Visible = false
+	scopeRoot.Parent = gui
+	hawkScopeFrame = scopeRoot
+
+	-- Crisp golden-amber crosshair & foveal brackets
+	local reticleRing = Instance.new("Frame")
+	reticleRing.Size = UDim2.fromOffset(88, 88)
+	reticleRing.Position = UDim2.new(0.5, -44, 0.5, -44)
+	reticleRing.BackgroundTransparency = 1
+	reticleRing.Parent = scopeRoot
+
+	local ringCorner = Instance.new("UICorner")
+	ringCorner.CornerRadius = UDim.new(1, 0)
+	ringCorner.Parent = reticleRing
+
+	local ringStroke = Instance.new("UIStroke")
+	ringStroke.Color = Color3.fromRGB(255, 206, 86)
+	ringStroke.Thickness = 2
+	ringStroke.Transparency = 0.2
+	ringStroke.Parent = reticleRing
+
+	local centerDot = Instance.new("Frame")
+	centerDot.Size = UDim2.fromOffset(6, 6)
+	centerDot.Position = UDim2.new(0.5, -3, 0.5, -3)
+	centerDot.BackgroundColor3 = Color3.fromRGB(255, 116, 52)
+	centerDot.BorderSizePixel = 0
+	centerDot.Parent = scopeRoot
+	local dotCorner = Instance.new("UICorner")
+	dotCorner.CornerRadius = UDim.new(1, 0)
+	dotCorner.Parent = centerDot
+
+	for _, barSpec in
+		{
+			{ sx = 24, sy = 2, px = -64, py = -1 },
+			{ sx = 24, sy = 2, px = 40, py = -1 },
+			{ sx = 2, sy = 24, px = -1, py = -64 },
+			{ sx = 2, sy = 24, px = -1, py = 40 },
+		}
+	do
+		local tickBar = Instance.new("Frame")
+		tickBar.Size = UDim2.fromOffset(barSpec.sx, barSpec.sy)
+		tickBar.Position = UDim2.new(0.5, barSpec.px, 0.5, barSpec.py)
+		tickBar.BackgroundColor3 = Color3.fromRGB(255, 214, 96)
+		tickBar.BackgroundTransparency = 0.2
+		tickBar.BorderSizePixel = 0
+		tickBar.Parent = scopeRoot
+	end
+
+	local scopeBanner = Instance.new("TextLabel")
+	scopeBanner.Size = UDim2.fromOffset(410, 30)
+	scopeBanner.Position = UDim2.new(0.5, -205, 0.5, 56)
+	scopeBanner.BackgroundColor3 = Color3.fromRGB(22, 18, 12)
+	scopeBanner.BackgroundTransparency = 0.28
+	scopeBanner.BorderSizePixel = 0
+	scopeBanner.Text = "RAPTOR VISION [3.2x] — Scroll: Zoom | Swoop onto Street Rats!"
+	scopeBanner.TextColor3 = Color3.fromRGB(255, 218, 98)
+	scopeBanner.Font = Enum.Font.GothamBold
+	scopeBanner.TextSize = 13
+	scopeBanner.Parent = scopeRoot
+	local sbCorner = Instance.new("UICorner")
+	sbCorner.CornerRadius = UDim.new(0, 7)
+	sbCorner.Parent = scopeBanner
+	hawkScopeHeader = scopeBanner
 end
 
 function FlightHUD.toggleSpeciesDrawer()
@@ -388,23 +463,141 @@ function FlightHUD.updateControlsForSpecies(species: SpeciesConfig.SpeciesDef)
 	if not controlsLabel then
 		return
 	end
-	if species.isFlyer then
+	if species.id == "Hawk" then
 		controlsLabel.Text =
-			"SPACE: Flap | W/S+Cam: Pitch | A/D: Bank | E/CTRL/C: Flare & Land | SHIFT: Tuck | Q: Poop | F: Steal Food / Totem | TAB: Species"
+			"SPACE: Flap | Z (or Hold X): Raptor Zoom Vision (Scroll 2x-5x!) | Swoop/F: Eat Rats & Steal Food | E/CTRL/C: Flare & Land | SHIFT: Stoop Dive | TAB: Species"
+	elseif species.id == "Crow" then
+		controlsLabel.Text =
+			"SPACE: Flap | TREE MASTER: Auto-Grip Canopy Branches & Huge E/CTRL/C Catch! | SHIFT: Tuck | Q: Poop | F: Steal Food / Raid / Totem | TAB: Species"
+	elseif species.isFlyer then
+		controlsLabel.Text =
+			"SPACE: Flap | W/S+Cam: Pitch | A/D: Bank | E/CTRL/C: Flare & Land | SHIFT: Tuck | Q: Poop | F: Steal Food (Chase Thief Rats!) / Totem | TAB: Species"
 	elseif species.id == "Squirrel" then
 		controlsLabel.Text =
-			"WASD: Auto-Grab Trees/Branches/Wires | SPACE: Leap | SHIFT: Sprint | F: Steal Food / Tree Nook Totem | V: Call | TAB: Species"
+			"WASD: Auto-Grab Trees/Branches/Wires | SPACE: Leap | SHIFT: Sprint | F: Steal Food (Chase Thief Rats!) / Tree Nook Totem | V: Call | TAB: Species"
 	elseif species.id == "Raccoon" then
 		controlsLabel.Text =
-			"WASD: Walk/Climb | E/Click: Fight Cats & Dogs! | F: Steal Food / Dumpster Totem | SPACE: Jump | SHIFT: Sprint | V: Growl | TAB: Species"
+			"WASD: Walk/Climb | E/Click: Fight Cats/Dogs & Smack Thief Rats! | F: Steal Food / Dumpster Totem | SPACE: Jump | SHIFT: Sprint | TAB: Species"
 	else
 		controlsLabel.Text =
-			"WASD: Sprint | Q: Enter/Exit Sewer Grate | SPACE: Hop | F: Steal Food / Sewer Altar Totem | V: Squeak | TAB: Species"
+			"WASD: Sprint | Q: Enter/Exit Sewer Grate | SPACE: Hop | F: Steal Food (Chase Thief Rats!) / Sewer Altar Totem | V: Squeak | TAB: Species"
 	end
 end
 
 function FlightHUD.setQuestState(snapshot: QuestSnapshot)
 	activeQuest = snapshot
+end
+
+function FlightHUD.updateHawkVision(active: boolean, magnification: number, playerPos: Vector3)
+	if hawkScopeFrame then
+		hawkScopeFrame.Visible = active
+	end
+	if not active then
+		if hawkScopeWasActive then
+			hawkScopeWasActive = false
+			for _, ratRoot in CollectionService:GetTagged("NPCRatRoot") do
+				local ratModel = ratRoot.Parent
+				if ratModel then
+					local hl = ratModel:FindFirstChild("HawkPreyHighlight")
+					if hl and hl:IsA("Highlight") then
+						hl.Enabled = false
+					end
+				end
+				local lockGui = ratRoot:FindFirstChild("HawkPreyLockGui")
+				if lockGui and lockGui:IsA("BillboardGui") then
+					lockGui.Enabled = false
+				end
+			end
+		end
+		return
+	end
+
+	hawkScopeWasActive = true
+	local visiblePreyCount = 0
+	for _, ratRoot in CollectionService:GetTagged("NPCRatRoot") do
+		if ratRoot:IsA("BasePart") then
+			local alive = ratRoot:GetAttribute("RatAlive") == true
+			local dist = (ratRoot.Position - playerPos).Magnitude
+			local inScan = alive and dist <= RatNPCAI.HAWK_PREY_SCAN_RADIUS
+			local ratModel = ratRoot.Parent
+
+			if ratModel and ratModel:IsA("Model") then
+				local hlInst = ratModel:FindFirstChild("HawkPreyHighlight")
+				local hl: Highlight
+				if hlInst and hlInst:IsA("Highlight") then
+					hl = hlInst
+				else
+					hl = Instance.new("Highlight")
+					hl.Name = "HawkPreyHighlight"
+					hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+					hl.FillTransparency = 0.3
+					hl.OutlineTransparency = 0
+					hl.Parent = ratModel
+				end
+				local hasLoot = ratRoot:GetAttribute("CarryingLoot") == true
+				hl.FillColor = if hasLoot
+					then Color3.fromRGB(255, 196, 48)
+					else Color3.fromRGB(255, 92, 38)
+				hl.OutlineColor = Color3.fromRGB(255, 242, 138)
+				hl.Enabled = inScan
+			end
+
+			local lockInst = ratRoot:FindFirstChild("HawkPreyLockGui")
+			local lockBB: BillboardGui
+			local lockLbl: TextLabel
+			if lockInst and lockInst:IsA("BillboardGui") then
+				lockBB = lockInst
+				lockLbl = lockBB:FindFirstChild("LockText") :: TextLabel
+			else
+				lockBB = Instance.new("BillboardGui")
+				lockBB.Name = "HawkPreyLockGui"
+				lockBB.Size = UDim2.fromOffset(195, 36)
+				lockBB.StudsOffset = Vector3.new(0, 3.2, 0)
+				lockBB.AlwaysOnTop = true
+				lockBB.MaxDistance = RatNPCAI.HAWK_PREY_SCAN_RADIUS
+				lockBB.Parent = ratRoot
+
+				local txt = Instance.new("TextLabel")
+				txt.Name = "LockText"
+				txt.Size = UDim2.fromScale(1, 1)
+				txt.BackgroundColor3 = Color3.fromRGB(32, 16, 10)
+				txt.BackgroundTransparency = 0.22
+				txt.BorderSizePixel = 0
+				txt.Font = Enum.Font.GothamBold
+				txt.TextSize = 12
+				txt.TextStrokeTransparency = 0.3
+				txt.Parent = lockBB
+
+				local crn = Instance.new("UICorner")
+				crn.CornerRadius = UDim.new(0, 6)
+				crn.Parent = txt
+				lockLbl = txt
+			end
+
+			lockBB.Enabled = inScan
+			if inScan and lockLbl then
+				visiblePreyCount += 1
+				local distInt = math.floor(dist + 0.5)
+				local hasLoot = ratRoot:GetAttribute("CarryingLoot") == true
+				local lootName = ratRoot:GetAttribute("LootName")
+				if hasLoot and typeof(lootName) == "string" and #lootName > 0 then
+					lockLbl.Text = `THIEF RAT [{lootName}] — {distInt} st`
+					lockLbl.TextColor3 = Color3.fromRGB(255, 226, 86)
+				else
+					lockLbl.Text = `RAT PREY — {distInt} st`
+					lockLbl.TextColor3 = Color3.fromRGB(255, 148, 92)
+				end
+			end
+		end
+	end
+
+	if hawkScopeHeader then
+		hawkScopeHeader.Text = string.format(
+			"RAPTOR VISION [%.1fx]  |  %d Rats Spotted  |  Scroll: Zoom  |  Z: Exit",
+			magnification,
+			visiblePreyCount
+		)
+	end
 end
 
 function FlightHUD.updateWaypoints(playerPos: Vector3, speciesId: SpeciesId)

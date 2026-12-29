@@ -1,7 +1,10 @@
 --!strict
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
+
+local RatNPCAI = require(ReplicatedStorage.Shared.Simulation.RatNPCAI)
 
 local AnimalCamera = {}
 
@@ -14,6 +17,10 @@ local pitch = math.rad(-14)
 local zoomDistance = 14
 local smoothedDist = 14
 local isFirstPerson = false
+local hawkVisionAllowed = false
+local hawkVisionToggled = false
+local hawkVisionFov = RatNPCAI.HAWK_VISION_DEFAULT_FOV
+local lastRigHidden = false
 local rightMouseHeld = false
 local uiMenuOpen = false
 local prevMousePos: Vector2? = nil
@@ -31,9 +38,17 @@ local function setRigLocalTransparency(rig: Model?, transparency: number)
 	end
 end
 
+local function isHawkVisionActiveNow(): boolean
+	return hawkVisionAllowed and (hawkVisionToggled or UserInputService:IsKeyDown(Enum.KeyCode.X))
+end
+
 local function applyLookDelta(dx: number, dy: number, sensitivityScale: number)
-	yaw -= dx * 0.0055 * sensitivityScale
-	pitch = math.clamp(pitch - dy * 0.005 * sensitivityScale, math.rad(-78), math.rad(78))
+	local zoomScale = if isHawkVisionActiveNow()
+		then RatNPCAI.computeHawkVisionParams(hawkVisionFov).lookSensitivityScale
+		else 1.0
+	local effScale = sensitivityScale * zoomScale
+	yaw -= dx * 0.0055 * effScale
+	pitch = math.clamp(pitch - dy * 0.005 * effScale, math.rad(-78), math.rad(78))
 end
 
 function AnimalCamera.init()
@@ -47,7 +62,7 @@ function AnimalCamera.init()
 			rightMouseHeld = true
 			prevMousePos = UserInputService:GetMouseLocation()
 			if not uiMenuOpen then
-				UserInputService.MouseBehavior = if isFirstPerson
+				UserInputService.MouseBehavior = if isFirstPerson or isHawkVisionActiveNow()
 					then Enum.MouseBehavior.LockCenter
 					else Enum.MouseBehavior.LockCurrentPosition
 			end
@@ -58,7 +73,7 @@ function AnimalCamera.init()
 		if input.UserInputType == Enum.UserInputType.MouseButton2 then
 			rightMouseHeld = false
 			prevMousePos = nil
-			if not isFirstPerson or uiMenuOpen then
+			if (not isFirstPerson and not isHawkVisionActiveNow()) or uiMenuOpen then
 				UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 			end
 		elseif input.KeyCode == Enum.KeyCode.Thumbstick2 then
@@ -74,7 +89,10 @@ function AnimalCamera.init()
 			local locked = UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter
 				or UserInputService.MouseBehavior == Enum.MouseBehavior.LockCurrentPosition
 
-			if not uiMenuOpen and (isFirstPerson or rmbPressed or locked) then
+			if
+				not uiMenuOpen
+				and (isFirstPerson or isHawkVisionActiveNow() or rmbPressed or locked)
+			then
 				local dx = input.Delta.X
 				local dy = input.Delta.Y
 				-- Fallback to screen-position delta on the initial drag frame before MouseBehavior locks
@@ -91,8 +109,17 @@ function AnimalCamera.init()
 			local pos = Vector2.new(input.Position.X, input.Position.Y)
 			gamepadStick = if pos.Magnitude > 0.14 then pos else Vector2.zero
 		elseif input.UserInputType == Enum.UserInputType.MouseWheel and not gameProcessed then
-			local step = if zoomDistance < 6 then 1.5 else 3.0
-			zoomDistance = math.clamp(zoomDistance - input.Position.Z * step, MIN_ZOOM, MAX_ZOOM)
+			if isHawkVisionActiveNow() then
+				hawkVisionFov = math.clamp(
+					hawkVisionFov - input.Position.Z * 2.5,
+					RatNPCAI.HAWK_VISION_MIN_FOV,
+					RatNPCAI.HAWK_VISION_MAX_FOV
+				)
+			else
+				local step = if zoomDistance < 6 then 1.5 else 3.0
+				zoomDistance =
+					math.clamp(zoomDistance - input.Position.Z * step, MIN_ZOOM, MAX_ZOOM)
+			end
 		end
 	end)
 end
@@ -107,6 +134,33 @@ end
 
 function AnimalCamera.isFirstPerson(): boolean
 	return isFirstPerson
+end
+
+function AnimalCamera.setHawkVisionAllowed(allowed: boolean)
+	hawkVisionAllowed = allowed
+	if not allowed then
+		hawkVisionToggled = false
+	end
+end
+
+function AnimalCamera.toggleHawkVision(): boolean
+	if not hawkVisionAllowed then
+		hawkVisionToggled = false
+		return false
+	end
+	hawkVisionToggled = not hawkVisionToggled
+	return hawkVisionToggled
+end
+
+function AnimalCamera.isHawkVisionActive(): boolean
+	return isHawkVisionActiveNow()
+end
+
+function AnimalCamera.getHawkMagnification(): number
+	if not isHawkVisionActiveNow() then
+		return 1.0
+	end
+	return RatNPCAI.computeHawkVisionParams(hawkVisionFov).magnification
 end
 
 function AnimalCamera.step(
@@ -145,12 +199,30 @@ function AnimalCamera.step(
 		pitch = math.clamp(pitch + gamepadStick.Y * 2.0 * safeDt, math.rad(-78), math.rad(78))
 	end
 	if UserInputService:IsKeyDown(Enum.KeyCode.I) then
-		zoomDistance = math.clamp(zoomDistance - 24 * safeDt, MIN_ZOOM, MAX_ZOOM)
+		if isHawkVisionActiveNow() then
+			hawkVisionFov = math.clamp(
+				hawkVisionFov - 16 * safeDt,
+				RatNPCAI.HAWK_VISION_MIN_FOV,
+				RatNPCAI.HAWK_VISION_MAX_FOV
+			)
+		else
+			zoomDistance = math.clamp(zoomDistance - 24 * safeDt, MIN_ZOOM, MAX_ZOOM)
+		end
 	elseif UserInputService:IsKeyDown(Enum.KeyCode.O) then
-		zoomDistance = math.clamp(zoomDistance + 24 * safeDt, MIN_ZOOM, MAX_ZOOM)
+		if isHawkVisionActiveNow() then
+			hawkVisionFov = math.clamp(
+				hawkVisionFov + 16 * safeDt,
+				RatNPCAI.HAWK_VISION_MIN_FOV,
+				RatNPCAI.HAWK_VISION_MAX_FOV
+			)
+		else
+			zoomDistance = math.clamp(zoomDistance + 24 * safeDt, MIN_ZOOM, MAX_ZOOM)
+		end
 	end
 
 	local nowFirstPerson = zoomDistance <= FIRST_PERSON_THRESHOLD
+	local hawkZoom = isHawkVisionActiveNow()
+	local hideOwnRig = nowFirstPerson or hawkZoom
 
 	-- Re-assert MouseBehavior every frame (Roblox resets MouseBehavior unless re-applied on RenderStep!)
 	local rmbDown = rightMouseHeld
@@ -158,11 +230,9 @@ function AnimalCamera.step(
 	if not rmbDown then
 		rightMouseHeld = false
 	end
-	if uiMenuOpen then
-		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
-	elseif nowFirstPerson then
+	if not uiMenuOpen and (nowFirstPerson or hawkZoom) then
 		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-	elseif rmbDown then
+	elseif not uiMenuOpen and rmbDown then
 		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
 	else
 		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
@@ -175,15 +245,25 @@ function AnimalCamera.step(
 		lastRig = rigModel
 	end
 
-	if nowFirstPerson ~= isFirstPerson or rigChanged then
-		isFirstPerson = nowFirstPerson
-		setRigLocalTransparency(rigModel, if isFirstPerson then 1 else 0)
+	isFirstPerson = nowFirstPerson
+	if hideOwnRig ~= lastRigHidden or rigChanged then
+		lastRigHidden = hideOwnRig
+		setRigLocalTransparency(rigModel, if hideOwnRig then 1 else 0)
 	end
 
 	local rot = CFrame.fromOrientation(pitch, yaw, 0)
 	local targetPos = targetCFrame.Position
 
-	if isFirstPerson then
+	if hawkZoom then
+		local eyeOffset = Vector3.new(0, targetPart.Size.Y * 0.55, -targetPart.Size.Z * 0.42)
+		local eyePos = targetCFrame:PointToWorldSpace(eyeOffset)
+		local lookAtPos = eyePos + rot.LookVector * 80
+		cam.CFrame = CFrame.lookAt(eyePos, lookAtPos)
+		cam.Focus = CFrame.new(lookAtPos)
+		local vision = RatNPCAI.computeHawkVisionParams(hawkVisionFov)
+		cam.FieldOfView += (vision.fov - cam.FieldOfView) * (1 - math.exp(-14.0 * safeDt))
+		return
+	elseif isFirstPerson then
 		local eyeOffset = Vector3.new(0, targetPart.Size.Y * 0.42, -targetPart.Size.Z * 0.32)
 		local eyePos = targetCFrame:PointToWorldSpace(eyeOffset)
 		local lookAtPos = eyePos + rot.LookVector * 20

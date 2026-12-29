@@ -243,14 +243,22 @@ function Aerodynamics.step(
 	-- Active flap thrust & lift pulse (or active wing-flare braking backbeat when landing!)
 	local thrustForce = Vec3.ZERO
 	if state.flareActive then
-		-- Active flare braking: cushions vertical sink rate and bleeds excess horizontal speed rapidly
+		-- Active flare braking: Crows get extra canopy-brake authority for pinpoint tree landings!
+		local flareMult = if aero.autoTreeBranchGrip then 1.45 else 1.0
 		local horizVel = Vec3.horizontal(relVel)
 		local horizSpd = Vec3.magnitude(horizVel)
 		local brakeBack = if horizSpd > 1.0
-			then Vec3.scale(Vec3.unit(horizVel), -math.min(horizSpd * 1.6, 48) * totalMass)
+			then Vec3.scale(
+				Vec3.unit(horizVel),
+				-math.min(horizSpd * 1.6 * flareMult, 48 * flareMult) * totalMass
+			)
 			else Vec3.ZERO
 		local sinkCushion = if frame.velocity.y < -8.0
-			then Vec3.new(0, math.min((-frame.velocity.y - 6.0) * 3.2, 56) * totalMass, 0)
+			then Vec3.new(
+				0,
+				math.min((-frame.velocity.y - 6.0) * 3.2 * flareMult, 56 * flareMult) * totalMass,
+				0
+			)
 			else Vec3.ZERO
 		thrustForce = Vec3.add(brakeBack, sinkCushion)
 	elseif flapDownstroke then

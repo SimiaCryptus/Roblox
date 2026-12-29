@@ -49,11 +49,14 @@ function PerchLogic.evaluateLanding(
 		}
 	end
 
-	local tolerance = SURFACE_TOLERANCE[surfaceKind] or 1.0
+	local isTreeBranch = (surfaceKind == "Branch")
+	local speciesBranchMult = if isTreeBranch then aero.treePerchSpeedMultiplier else 1.0
+	local tolerance = (SURFACE_TOLERANCE[surfaceKind] or 1.0) * speciesBranchMult
 	local speed = Vec3.magnitude(velocity)
 	local downwardSpeed = math.max(0, -velocity.y)
 	local maxSafeSpeed = aero.safePerchSpeed * tolerance
 	local maxSafeDown = aero.safePerchVerticalSpeed * tolerance
+	local effectiveBonkThreshold = aero.bonkSpeedThreshold * math.max(1.0, speciesBranchMult)
 	local speedRatio = speed / math.max(1, maxSafeSpeed)
 
 	-- Ground landing is forgiving so beginners can walk and forage
@@ -79,9 +82,12 @@ function PerchLogic.evaluateLanding(
 		}
 	end
 
+	-- Crows reflexively extend talons onto tree branches even without holding Flare & Land!
+	local effectiveFeet = feetExtended or (isTreeBranch and aero.autoTreeBranchGrip)
+
 	-- Wires, branches, and ledges require extending feet and managing approach velocity
-	if not feetExtended then
-		if speed >= aero.bonkSpeedThreshold then
+	if not effectiveFeet then
+		if speed >= effectiveBonkThreshold then
 			return {
 				outcome = "Crash",
 				reason = "Feet tucked—crashed into perch",
@@ -103,7 +109,7 @@ function PerchLogic.evaluateLanding(
 		}
 	end
 
-	if speed >= aero.bonkSpeedThreshold then
+	if speed >= effectiveBonkThreshold then
 		return {
 			outcome = "Crash",
 			reason = `Too fast for {surfaceKind}—flare earlier`,

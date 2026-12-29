@@ -68,6 +68,7 @@ local function bindRig(rig: Model, speciesId: SpeciesId)
 	local def = SpeciesConfig.get(speciesId)
 	currentSpecies = speciesId
 	carryingFoodUid = nil
+	AnimalCamera.setHawkVisionAllowed(speciesId == "Hawk")
 	FlightHUD.updateControlsForSpecies(def)
 
 	if def.isFlyer then
@@ -86,6 +87,10 @@ local function bindRig(rig: Model, speciesId: SpeciesId)
 			onHawkStrike = function(preyUserId: number)
 				flushTransformSync(true)
 				getRemote(Protocol.EVENTS.HawkStrike):FireServer(preyUserId)
+			end,
+			onHawkEatRat = function(ratId: number)
+				flushTransformSync(true)
+				getRemote(Protocol.EVENTS.HawkEatRat):FireServer(ratId)
 			end,
 		})
 	else
@@ -121,6 +126,24 @@ local function findNearestFood(origin: Vector3, maxDist: number): BasePart?
 		end
 	end
 	return best
+end
+
+local function findNearestNPCRat(origin: Vector3, maxDist: number): number?
+	local bestId: number? = nil
+	local bestDist = maxDist
+	for _, ratRoot in CollectionService:GetTagged("NPCRatRoot") do
+		if ratRoot:IsA("BasePart") and ratRoot:GetAttribute("RatAlive") == true then
+			local d = (ratRoot.Position - origin).Magnitude
+			if d < bestDist then
+				local rId = ratRoot:GetAttribute("NPCRatId")
+				if typeof(rId) == "number" then
+					bestDist = d
+					bestId = rId
+				end
+			end
+		end
+	end
+	return bestId
 end
 
 local function findNearestTotem(
@@ -306,6 +329,16 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 		end
 	elseif code == Enum.KeyCode.Tab then
 		FlightHUD.toggleSpeciesDrawer()
+	elseif code == Enum.KeyCode.Z then
+		if currentSpecies == "Hawk" then
+			local enabled = AnimalCamera.toggleHawkVision()
+			FlightHUD.showToast(
+				if enabled
+					then "RAPTOR VISION ON — Scroll wheel adjusts 2.2x..5.0x zoom!"
+					else "Raptor Vision Off",
+				2.2
+			)
+		end
 	elseif code == Enum.KeyCode.V then
 		flushTransformSync(true)
 		getRemote(Protocol.EVENTS.Vocalize):FireServer()
@@ -350,10 +383,19 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 			return
 		end
 
+		-- Hawks can also snatch & eat a nearby Street Rat directly with [F]!
+		if currentSpecies == "Hawk" then
+			local ratId = findNearestNPCRat(interactOrigin, 13.5)
+			if ratId ~= nil then
+				getRemote(Protocol.EVENTS.HawkEatRat):FireServer(ratId)
+				return
+			end
+		end
+
 		-- Consult nearby Species Totem if closest (or matching species within range)
 		local totem, totemDist = findNearestTotem(interactOrigin, 16, currentSpecies)
 		local container = findNearestContainer(interactOrigin, 12)
-		local food = findNearestFood(interactOrigin, 12)
+		local food = findNearestFood(interactOrigin, 14.5)
 
 		local containerDist = if container
 			then (container.Position - interactOrigin).Magnitude
@@ -430,6 +472,11 @@ RunService:BindToRenderStep(
 				tel.statusMessage
 			)
 			FlightHUD.updateWaypoints(activeBird.simCFrame.Position, currentSpecies)
+			FlightHUD.updateHawkVision(
+				AnimalCamera.isHawkVisionActive(),
+				AnimalCamera.getHawkMagnification(),
+				activeBird.simCFrame.Position
+			)
 			syncTransformAccum += dt
 			if syncTransformAccum >= (1 / 24) then
 				flushTransformSync(false)
@@ -458,6 +505,7 @@ RunService:BindToRenderStep(
 				tel.statusMessage
 			)
 			FlightHUD.updateWaypoints(activeGround.simCFrame.Position, currentSpecies)
+			FlightHUD.updateHawkVision(false, 1.0, activeGround.simCFrame.Position)
 			syncTransformAccum += dt
 			if syncTransformAccum >= (1 / 24) then
 				flushTransformSync(false)

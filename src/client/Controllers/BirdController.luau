@@ -8,6 +8,7 @@ local Workspace = game:GetService("Workspace")
 
 local Aerodynamics = require(ReplicatedStorage.Shared.Simulation.Aerodynamics)
 local PerchLogic = require(ReplicatedStorage.Shared.Simulation.PerchLogic)
+local RatNPCAI = require(ReplicatedStorage.Shared.Simulation.RatNPCAI)
 local SpeciesConfig = require(ReplicatedStorage.Shared.Config.SpeciesConfig)
 local TreeSDF = require(ReplicatedStorage.Shared.Simulation.TreeSDF)
 local Vec3 = require(ReplicatedStorage.Shared.Simulation.Vec3)
@@ -34,6 +35,7 @@ export type BirdCallbacks = {
 	onPerch: (surfaceKind: PerchLogic.SurfaceKind) -> (),
 	onPipeGate: (gateIndex: number) -> (),
 	onHawkStrike: (preyUserId: number) -> (),
+	onHawkEatRat: (ratId: number) -> (),
 }
 
 local BirdController = {}
@@ -487,16 +489,30 @@ function BirdController.step(
 	local velVector = toVector3(self.velocity)
 	local displacement = velVector * safeDt
 
-	-- Magnetic / Tolerant Branch & Wire Perch Catch while holding Flare & Land (E / Ctrl / C)!
-	if flareAndLandHeld and self.launchGraceTimer <= 0 and self.wingState.bonkTimer <= 0 then
+	-- Magnetic / Tolerant Branch & Wire Perch Catch!
+	-- Crows get a huge tree-branch catch radius + passive auto-talon catch when coasting into tree boughs!
+	local passiveTreeCatch = aero.autoTreeBranchGrip
+		and not flapPressed
+		and not self.wingState.flapActive
+		and not tuckHeld
+		and aeroRes.airspeed <= aero.safePerchSpeed * 1.35
+	if
+		(flareAndLandHeld or passiveTreeCatch)
+		and self.launchGraceTimer <= 0
+		and self.wingState.bonkTimer <= 0
+	then
 		local birdHalfH = self.root.Size.Y * 0.52
-		local catchRadius = if self.species.id == "Hawk" then 5.6 else 4.6
+		local baseCatch = if self.species.id == "Hawk" then 5.2 else 4.6
+		local treeCatchRadius = if flareAndLandHeld
+			then baseCatch + aero.treeCatchRadiusBonus
+			else baseCatch + aero.treeCatchRadiusBonus * 0.55
 
 		-- 1. Check nearby Wires, Branches, and Ledges in Workspace
 		local overlap = OverlapParams.new()
 		overlap.FilterType = Enum.RaycastFilterType.Exclude
 		overlap.FilterDescendantsInstances = { self.rig }
-		local nearby = Workspace:GetPartBoundsInRadius(self.root.Position, catchRadius, overlap)
+		local nearby =
+			Workspace:GetPartBoundsInRadius(self.root.Position, treeCatchRadius, overlap)
 
 		local bestPerchPos: Vector3? = nil
 		local bestKind: PerchLogic.SurfaceKind? = nil
@@ -518,13 +534,20 @@ function BirdController.step(
 			end
 			local sk = part:GetAttribute("SurfaceKind")
 			if sk == "Wire" or sk == "Branch" or sk == "Ledge" then
+				-- Passive auto-catch only snaps onto tree Branches; explicit Flare & Land catches all perches
+				if not flareAndLandHeld and sk ~= "Branch" then
+					continue
+				end
+				if sk ~= "Branch" and (part.Position - self.root.Position).Magnitude > baseCatch + 4.0 then
+					continue
+				end
 				local prio = if sk == "Wire" then 3 elseif sk == "Branch" then 2 else 1
 				if prio > bestPriority then
 					local kindCast = sk :: PerchLogic.SurfaceKind
 					local eval = PerchLogic.evaluateLanding(
 						self.species,
 						self.velocity,
-						true,
+						flareAndLandHeld,
 						kindCast,
 						blockedBySpikes
 					)
@@ -539,13 +562,18 @@ function BirdController.step(
 
 		-- 2. Also check analytic TreeSDF branches inside monumental park/street trees!
 		if bestPriority < 2 and not blockedBySpikes then
-			local evalBranch =
-				PerchLogic.evaluateLanding(self.species, self.velocity, true, "Branch", false)
+			local evalBranch = PerchLogic.evaluateLanding(
+				self.species,
+				self.velocity,
+				flareAndLandHeld,
+				"Branch",
+				false
+			)
 			if evalBranch.outcome == "Perch" then
 				local branchTop = TreeSDF.findNearestBranchPerch(
 					getBirdForestSkeletons(),
 					toVec3(self.root.Position),
-					catchRadius
+					treeCatchRadius
 				)
 				if branchTop then
 					bestKind = "Branch" :: PerchLogic.SurfaceKind
@@ -596,8 +624,22 @@ function BirdController.step(
 			and hitPart:GetAttribute("Active") == true
 		local surfKind = (hitPart:GetAttribute("SurfaceKind") or "Ground") :: PerchLogic.SurfaceKind
 		local isWireOrBranch = (surfKind == "Wire" or surfKind == "Branch")
+		local crowTreeAssist = (surfKind == "Branch" and aero.autoTreeBranchGrip)
+		local poweringThroughTree = crowTreeAssist
+			and not flareAndLandHeld
+			and (flapPressed or self.wingState.flapActive or tuckHeld)
 
-		if isGlass or (hit.Normal.Y < 0.45 and not (flareAndLandHeld and isWireOrBranch)) then
+		if poweringThroughTree then
+			-- Actively flapping or diving through branches: Crows weave tangentially without bark-bonk tumbles!
+			self.velocity = Vec3.projectOnPlane(self.velocity, toVec3(hit.Normal))
+		elseif
+			isGlass
+			or (
+				hit.Normal.Y < 0.45
+				and not (flareAndLandHeld and isWireOrBranch)
+				and not crowTreeAssist
+			)
+		then
 			local bonked, bounceVel, tumbleTime =
 				Aerodynamics.computeBonkRecovery(self.velocity, toVec3(hit.Normal), aero)
 			if bonked then
@@ -627,7 +669,10 @@ function BirdController.step(
 				self.pitch = 0
 				self.roll = 0
 				self.keyboardPitchOffset = 0
-				local landPos = hit.Position + Vector3.new(0, self.root.Size.Y * 0.52, 0)
+				local birdHalfH = self.root.Size.Y * 0.52
+				local landPos = if surfKind == "Branch" or surfKind == "Wire"
+					then computePartPerchPoint(hitPart, hit.Position, birdHalfH)
+					else hit.Position + Vector3.new(0, birdHalfH, 0)
 				self.root.CFrame = CFrame.new(landPos) * CFrame.Angles(0, self.yaw, 0)
 				self:setStatus(eval.reason, 2.2)
 				if eval.outcome == "Perch" then
@@ -676,19 +721,40 @@ function BirdController.step(
 		end
 	end
 
-	-- Hawk Dive Strike check
-	if aero.canDiveAttack and self.hawkCooldown <= 0 and aeroRes.airspeed > 75 then
-		for _, otherPlr in Players:GetPlayers() do
-			if
-				otherPlr ~= Players.LocalPlayer
-				and otherPlr.Character
-				and otherPlr.Character.PrimaryPart
-			then
-				local d = (otherPlr.Character.PrimaryPart.Position - self.root.Position).Magnitude
-				if d < 8.5 then
-					self.hawkCooldown = 3.0
-					self.callbacks.onHawkStrike(otherPlr.UserId)
-					break
+	-- Hawk Predation: Swoop & snatch NPC Street Rats (and high-speed PvP dive strikes!)
+	if aero.canDiveAttack and self.hawkCooldown <= 0 then
+		if aeroRes.airspeed >= 20 then
+			for _, ratRoot in CollectionService:GetTagged("NPCRatRoot") do
+				if
+					ratRoot:IsA("BasePart")
+					and ratRoot:GetAttribute("RatAlive") == true
+					and (ratRoot.Position - self.root.Position).Magnitude
+						<= RatNPCAI.HAWK_CATCH_RADIUS
+				then
+					local rId = ratRoot:GetAttribute("NPCRatId")
+					if typeof(rId) == "number" then
+						self.hawkCooldown = 1.2
+						self.callbacks.onHawkEatRat(rId)
+						self:setStatus("TALON CATCH! Snatched Street Rat!", 2.0)
+						break
+					end
+				end
+			end
+		end
+
+		if self.hawkCooldown <= 0 and aeroRes.airspeed > 75 then
+			for _, otherPlr in Players:GetPlayers() do
+				if
+					otherPlr ~= Players.LocalPlayer
+					and otherPlr.Character
+					and otherPlr.Character.PrimaryPart
+				then
+					local d = (otherPlr.Character.PrimaryPart.Position - self.root.Position).Magnitude
+					if d < 8.5 then
+						self.hawkCooldown = 3.0
+						self.callbacks.onHawkStrike(otherPlr.UserId)
+						break
+					end
 				end
 			end
 		end

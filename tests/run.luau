@@ -12,6 +12,7 @@ local CombatLogic = require("../src/shared/Simulation/CombatLogic")
 local FoodConfig = require("../src/shared/Config/FoodConfig")
 local Hello = require("../src/shared/Hello")
 local PerchLogic = require("../src/shared/Simulation/PerchLogic")
+local RatNPCAI = require("../src/shared/Simulation/RatNPCAI")
 local SpeciesConfig = require("../src/shared/Config/SpeciesConfig")
 local TheftLogic = require("../src/shared/Simulation/TheftLogic")
 local TreeSDF = require("../src/shared/Simulation/TreeSDF")
@@ -918,6 +919,179 @@ local tests: { TestCase } = {
 				streamedTotemCount >= 8,
 				`Expected streamed chunks to spawn totems, got {streamedTotemCount}`
 			)
+		end,
+	},
+	{
+		name = "RatNPCAI drives food-stealing street rats, player re-steal panic, Hawk predation, and Raptor Vision zoom",
+		fn = function()
+			local sandwich = FoodConfig.get("Sandwich")
+			local pizza = FoodConfig.get("WholePizza")
+			local crumb = FoodConfig.get("Crumb")
+
+			assert(RatNPCAI.canStealFood(sandwich), "Street rats should steal portable sandwiches")
+			assert(
+				not RatNPCAI.canStealFood(pizza),
+				"Single street rat should not steal whole pizza"
+			)
+
+			local chosen = RatNPCAI.pickBestStealableFood(Vec3.new(0, 1, 0), {
+				{ uid = "Pizza1", pos = Vec3.new(5, 1, 0), foodDef = pizza, isCarried = false },
+				{ uid = "Crumb1", pos = Vec3.new(12, 1, 0), foodDef = crumb, isCarried = false },
+				{ uid = "Sand1", pos = Vec3.new(14, 2, 0), foodDef = sandwich, isCarried = false },
+			})
+			assert(
+				chosen == "Sand1",
+				`Rat should prioritize high-value sandwich nearby, got {tostring(chosen)}`
+			)
+
+			-- Grabbing food transitions to CarryingLoot; player re-stealing triggers PanicFlee
+			local st = RatNPCAI.newState(0)
+			RatNPCAI.onGrabbedFood(st, "Sand1", sandwich.displayName)
+			assert(st.mode == "CarryingLoot" and st.carriedFoodUid == "Sand1")
+			assert(RatNPCAI.getMoveSpeed(st) == RatNPCAI.CARRY_ESCAPE_SPEED)
+
+			RatNPCAI.onFoodStolenBack(st)
+			assert(
+				st.mode == "PanicFlee" and st.carriedFoodUid == nil,
+				"Re-stealing food must clear carried loot and make rat panic-flee"
+			)
+			assert(RatNPCAI.getMoveSpeed(st) == RatNPCAI.PANIC_SPRINT_SPEED)
+
+			-- Hawk eating a thief rat drops its stolen food and enters respawn cooldown
+			RatNPCAI.onGrabbedFood(st, "Sand2", sandwich.displayName)
+			local hawkPts, droppedUid = RatNPCAI.onEatenByHawk(st)
+			assert(
+				hawkPts == RatNPCAI.HAWK_EAT_RAT_POINTS + RatNPCAI.HAWK_EAT_THIEF_BONUS,
+				"Hawk eating a food-carrying thief rat should award thief bonus points"
+			)
+			assert(droppedUid == "Sand2", "Eaten thief rat must drop its stolen food")
+			assert(st.mode == "Eaten")
+
+			local stepRes = RatNPCAI.stepTimers(st, RatNPCAI.RESPAWN_DELAY + 0.5)
+			assert(
+				stepRes.respawned and st.mode == "Scurry",
+				"Eaten rat should respawn after delay"
+			)
+
+			-- Hawk Raptor Vision mode is Hawk-only and computes 2.2x..5.0x magnification + damped look sensitivity
+			assert(RatNPCAI.canUseHawkVision("Hawk") and not RatNPCAI.canUseHawkVision("Pigeon"))
+			local visDefault = RatNPCAI.computeHawkVisionParams(RatNPCAI.HAWK_VISION_DEFAULT_FOV)
+			local visMaxZoom = RatNPCAI.computeHawkVisionParams(10.0)
+			assert(
+				visDefault.magnification > 3.0 and visDefault.lookSensitivityScale < 0.4,
+				"Default Hawk vision should magnify >3x and damp mouse sensitivity"
+			)
+			assert(
+				math.abs(visMaxZoom.magnification - 5.0) < 0.05,
+				`Clamped min FOV should reach 5.0x magnification, got {visMaxZoom.magnification}`
+			)
+		end,
+	},
+	{
+		name = "Crow flies faster than Pigeon and slower than Hawk across powered flight and tucked dives",
+		fn = function()
+			local function simulatePoweredSpeed(speciesId: SpeciesConfig.SpeciesId): number
+				local sp = SpeciesConfig.get(speciesId)
+				local aero = sp.aero :: SpeciesConfig.AeroProfile
+				local st = Aerodynamics.newWingState(sp)
+				local vel = PerchLogic.getTakeoffImpulse(sp, Vec3.FORWARD)
+				local pos = Vec3.new(0, 80, 0)
+				local pitch = math.rad(4)
+				local dt = 1 / 60
+
+				for _ = 1, 210 do
+					local targetPitch = Aerodynamics.computeTargetPitch(
+						math.rad(-20),
+						math.rad(-20),
+						0,
+						true,
+						false,
+						vel,
+						aero
+					)
+					local maxStep = aero.pitchRate * 1.8 * dt
+					pitch += math.clamp(targetPitch - pitch, -maxStep, maxStep)
+					local fwd = Vec3.new(0, math.sin(pitch), -math.cos(pitch))
+					local up = Vec3.new(0, math.cos(pitch), math.sin(pitch))
+					local res = Aerodynamics.step(sp, st, {
+						position = pos,
+						velocity = vel,
+						forward = fwd,
+						up = up,
+						right = Vec3.RIGHT,
+						wind = Vec3.ZERO,
+						payloadMass = 0,
+					}, {
+						flapPressed = true,
+						tuckHeld = false,
+						flareHeld = false,
+						feetExtended = false,
+						pitchInput = 0,
+						rollInput = 0,
+						yawInput = 0,
+					}, dt)
+					vel = res.newVelocity
+					pos = Vec3.add(pos, Vec3.scale(vel, dt))
+				end
+				return Vec3.magnitude(vel)
+			end
+
+			local pigeonSpd = simulatePoweredSpeed("Pigeon")
+			local crowSpd = simulatePoweredSpeed("Crow")
+			local hawkSpd = simulatePoweredSpeed("Hawk")
+
+			assert(
+				crowSpd > pigeonSpd + 6,
+				`Crow powered flight ({crowSpd}) must be clearly faster than Pigeon ({pigeonSpd})`
+			)
+			assert(
+				hawkSpd > crowSpd + 6,
+				`Hawk powered flight ({hawkSpd}) must be clearly faster than Crow ({crowSpd})`
+			)
+
+			local pAero = SpeciesConfig.get("Pigeon").aero :: SpeciesConfig.AeroProfile
+			local cAero = SpeciesConfig.get("Crow").aero :: SpeciesConfig.AeroProfile
+			local hAero = SpeciesConfig.get("Hawk").aero :: SpeciesConfig.AeroProfile
+			assert(
+				pAero.maxAirspeed < cAero.maxAirspeed and cAero.maxAirspeed < hAero.maxAirspeed,
+				"Max dive airspeeds must strictly satisfy Pigeon < Crow < Hawk"
+			)
+		end,
+	},
+	{
+		name = "Crow gets huge tree-branch landing bonuses including high-speed catch and auto-talon grip",
+		fn = function()
+			local pigeon = SpeciesConfig.get("Pigeon")
+			local crow = SpeciesConfig.get("Crow")
+			local hawk = SpeciesConfig.get("Hawk")
+
+			local cAero = crow.aero :: SpeciesConfig.AeroProfile
+			local pAero = pigeon.aero :: SpeciesConfig.AeroProfile
+			assert(
+				cAero.treeCatchRadiusBonus >= 6.0 and cAero.treeCatchRadiusBonus > pAero.treeCatchRadiusBonus,
+				"Crow must have a huge magnetic tree-branch catch radius bonus"
+			)
+
+			-- At a fast 95 st/s swoop into a tree branch, Pigeon and Hawk crash while Crow perches cleanly!
+			local fastTreeApproach = Vec3.new(0, -30, -90)
+			local pEval = PerchLogic.evaluateLanding(pigeon, fastTreeApproach, true, "Branch", false)
+			local hEval = PerchLogic.evaluateLanding(hawk, fastTreeApproach, true, "Branch", false)
+			local cEval = PerchLogic.evaluateLanding(crow, fastTreeApproach, true, "Branch", false)
+			assert(pEval.outcome == "Crash", `Pigeon should crash at 95 st/s, got {pEval.outcome}`)
+			assert(hEval.outcome == "Crash", `Hawk should crash in trees at 95 st/s, got {hEval.outcome}`)
+			assert(cEval.outcome == "Perch", `Crow should perch cleanly in trees at 95 st/s, got {cEval.outcome}`)
+
+			-- Crow auto-extends talons on tree branches even without holding Flare & Land (feetExtended = false)
+			local casualBranch = Vec3.new(0, -14, -55)
+			local crowAutoBranch = PerchLogic.evaluateLanding(crow, casualBranch, false, "Branch", false)
+			local pigeonNoFeet = PerchLogic.evaluateLanding(pigeon, casualBranch, false, "Branch", false)
+			local crowWireNoFeet = PerchLogic.evaluateLanding(crow, Vec3.new(0, -5, -25), false, "Wire", false)
+			assert(
+				crowAutoBranch.outcome == "Perch",
+				`Crow should auto-grip tree branches without feetExtended, got {crowAutoBranch.outcome}`
+			)
+			assert(pigeonNoFeet.outcome ~= "Perch", "Pigeon must still extend feet for branches")
+			assert(crowWireNoFeet.outcome == "Bounce", "Crow auto-grip bonus is specific to tree branches")
 		end,
 	},
 }
