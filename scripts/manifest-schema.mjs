@@ -69,6 +69,7 @@ export const SCAN_IGNORE = new Set([
   'js',
   'build',
   'dist',
+  'terraform',
 ]);
 
 export function isExternalUrl(value) {
