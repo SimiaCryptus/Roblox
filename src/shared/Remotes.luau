@@ -7,6 +7,7 @@ local Remotes = {
 	GET_CITIZEN_REPORT = "GetCitizenReport",
 	GET_CITY_OVERVIEW = "GetCityOverview",
 	OPEN_CITIZEN_REPORT = "OpenCitizenReport",
+	TALK_TO_CITIZEN = "TalkToCitizen",
 	CLOCK_SYNC = "ClockSync",
 	ADMIN_COMMAND = "AdminCommand",
 }
@@ -27,13 +28,20 @@ export type CitizenDirectoryItem = {
 	origin: Types.CitizenOrigin,
 	jobTitle: string,
 	activity: Types.ActivityKind,
+	hungerPercent: number,
 	bowelPercent: number,
 	energyPercent: number,
 	isInterrupted: boolean,
 }
 
 export type AdminCommandPayload = {
-	action: "Speed0x" | "Speed1x" | "Speed5x" | "Speed20x" | "CoffeeRush" | "FocusCitizen",
+	action: "Speed0x"
+		| "Speed1x"
+		| "Speed5x"
+		| "Speed20x"
+		| "MealRush"
+		| "CoffeeRush"
+		| "FocusCitizen",
 	citizenId: string?,
 }
 

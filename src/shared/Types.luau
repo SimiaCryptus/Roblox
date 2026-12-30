@@ -12,9 +12,9 @@ export type Rgb = {
 	b: number,
 }
 
-export type BuildingKind = "Residential" | "Workplace" | "PublicRestroom" | "Plaza"
+export type BuildingKind = "Residential" | "Workplace" | "Cafe" | "PublicRestroom" | "Plaza"
 
-export type StationKind = "Bed" | "Workstation" | "Toilet" | "Lounge"
+export type StationKind = "Bed" | "Workstation" | "Toilet" | "Dining" | "Lounge"
 
 export type Station = {
 	id: string,
@@ -123,6 +123,8 @@ export type ActivityKind =
 	| "WakingUp"
 	| "CommutingToWork"
 	| "Working"
+	| "SeekingFood"
+	| "Eating"
 	| "SeekingToilet"
 	| "Pooping"
 	| "CommutingHome"
@@ -141,6 +143,8 @@ export type LogCategory =
 	"WakeUp"
 	| "Commute"
 	| "Work"
+	| "Food"
+	| "Eat"
 	| "Toilet"
 	| "Poop"
 	| "Home"
@@ -170,6 +174,7 @@ export type DailyStats = {
 	wokeUpCount: number,
 	workMinutesToday: number,
 	shiftTargetMinutes: number,
+	mealCountToday: number,
 	poopCountToday: number,
 	cameHomeCount: number,
 	sleepMinutesToday: number,
@@ -203,6 +208,12 @@ export type Citizen = {
 	workBuildingId: string,
 	workStationId: string,
 
+	hungerRatePerMinute: number,
+	comfortHungerThreshold: number,
+	emergencyHungerThreshold: number,
+	mealDurationMinutes: number,
+	mealBowelBoost: number,
+
 	bowelRatePerMinute: number,
 	wakeBowelSpike: number,
 	comfortBowelThreshold: number,
@@ -228,10 +239,13 @@ export type Citizen = {
 
 	needs: {
 		fatigue: number,
+		hunger: number,
 		bowel: number,
 	},
 	hasWokenThisCycle: boolean,
+	skippedBreakfastDay: number?,
 	skippedMorningToiletDay: number?,
+	proactiveMealDoneShiftDay: number?,
 	proactivePoopDoneShiftDay: number?,
 	dailyStats: DailyStats,
 	todayLogs: { LogEntry },
@@ -265,6 +279,7 @@ export type CitizenRenderSnapshot = {
 	activity: ActivityKind,
 	position: Vec3,
 	facingYawDeg: number,
+	hunger: number,
 	bowel: number,
 	fatigue: number,
 	isInterrupted: boolean,
@@ -286,11 +301,14 @@ export type DiagnosticReport = {
 	locationText: string,
 	destinationText: string,
 	interruptText: string?,
+	speechSummary: string,
 	energyPercent: number,
 	fatiguePercent: number,
+	hungerPercent: number,
 	bowelPercent: number,
 	workProgressText: string,
 	workCompletionPercent: number,
+	mealCountToday: number,
 	poopCountToday: number,
 	detoursToday: number,
 	interruptsToday: number,

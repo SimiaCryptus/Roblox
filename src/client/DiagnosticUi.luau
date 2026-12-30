@@ -4,6 +4,10 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 
+local sharedFolder = ReplicatedStorage:WaitForChild("Shared")
+sharedFolder:WaitForChild("Remotes")
+sharedFolder:WaitForChild("Types")
+
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local Types = require(ReplicatedStorage.Shared.Types)
 
@@ -37,12 +41,14 @@ export type DiagnosticUiController = {
 	rawTabBtn: TextButton,
 	titleLabel: TextLabel,
 	originBadge: TextLabel,
+	speechQuoteLabel: TextLabel,
 	identityDetailsLabel: TextLabel,
 	statusBanner: Frame,
 	statusTitleLabel: TextLabel,
 	statusSubLabel: TextLabel,
 	orderLabel: TextLabel,
 	energyBar: BarWidget,
+	hungerBar: BarWidget,
 	bowelBar: BarWidget,
 	workBar: BarWidget,
 	timelineScroll: ScrollingFrame,
@@ -50,6 +56,7 @@ export type DiagnosticUiController = {
 	activeCitizenId: string?,
 	activeTab: "Structured" | "Raw",
 	directoryOpen: boolean,
+	lastOpenedClock: number,
 	callbacks: Callbacks,
 }
 
@@ -62,6 +69,7 @@ local TEXT_MUTED = Color3.fromRGB(168, 180, 200)
 local ACCENT_CYAN = Color3.fromRGB(88, 204, 250)
 local ACCENT_GREEN = Color3.fromRGB(82, 214, 134)
 local ACCENT_AMBER = Color3.fromRGB(246, 184, 76)
+local ACCENT_ORANGE = Color3.fromRGB(244, 146, 74)
 local ACCENT_RED = Color3.fromRGB(242, 96, 96)
 
 local function addCorner(inst: GuiObject, radius: number)
@@ -114,29 +122,31 @@ local function makeProgressBar(
 	container.Parent = parent
 
 	local title = Instance.new("TextLabel")
-	title.Size = UDim2.new(0.45, 0, 0, 16)
+	title.Size = UDim2.new(0.46, 0, 0, 15)
 	title.BackgroundTransparency = 1
 	title.Font = Enum.Font.GothamBold
 	title.Text = labelText
 	title.TextColor3 = TEXT_MUTED
-	title.TextSize = 11
+	title.TextSize = 10
 	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.TextTruncate = Enum.TextTruncate.AtEnd
 	title.Parent = container
 
 	local valLbl = Instance.new("TextLabel")
-	valLbl.Size = UDim2.new(0.55, 0, 0, 16)
-	valLbl.Position = UDim2.fromScale(0.45, 0)
+	valLbl.Size = UDim2.new(0.54, 0, 0, 15)
+	valLbl.Position = UDim2.fromScale(0.46, 0)
 	valLbl.BackgroundTransparency = 1
 	valLbl.Font = Enum.Font.Code
 	valLbl.Text = "0%"
 	valLbl.TextColor3 = TEXT_PRIMARY
-	valLbl.TextSize = 11
+	valLbl.TextSize = 10
 	valLbl.TextXAlignment = Enum.TextXAlignment.Right
+	valLbl.TextTruncate = Enum.TextTruncate.AtEnd
 	valLbl.Parent = container
 
 	local track = Instance.new("Frame")
-	track.Size = UDim2.new(1, 0, 0, 10)
-	track.Position = UDim2.fromOffset(0, 19)
+	track.Size = UDim2.new(1, 0, 0, 9)
+	track.Position = UDim2.fromOffset(0, 18)
 	track.BackgroundColor3 = Color3.fromRGB(14, 18, 24)
 	track.BorderSizePixel = 0
 	track.Parent = container
@@ -177,14 +187,16 @@ function DiagnosticUi.create(callbacks: Callbacks): DiagnosticUiController
 	screenGui.Name = "CityDiagnosticHud"
 	screenGui.ResetOnSpawn = false
 	screenGui.IgnoreGuiInset = false
+	screenGui.DisplayOrder = 10
 	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	screenGui.Parent = playerGui
 
 	-- 1. Top Simulation Telemetry & Control Bar
 	local topBar = Instance.new("Frame")
 	topBar.Name = "TopHud"
-	topBar.Size = UDim2.fromOffset(720, 48)
-	topBar.Position = UDim2.new(0.5, -360, 0, 10)
+	topBar.AnchorPoint = Vector2.new(0.5, 0)
+	topBar.Size = UDim2.new(0.96, 0, 0, 48)
+	topBar.Position = UDim2.new(0.5, 0, 0, 8)
 	topBar.BackgroundColor3 = BG_DARK
 	topBar.BackgroundTransparency = 0.08
 	topBar.BorderSizePixel = 0
@@ -192,100 +204,144 @@ function DiagnosticUi.create(callbacks: Callbacks): DiagnosticUiController
 	addCorner(topBar, 10)
 	addStroke(topBar, BORDER_SUBTLE, 1)
 
+	local topBarConstraint = Instance.new("UISizeConstraint")
+	topBarConstraint.MaxSize = Vector2.new(790, 48)
+	topBarConstraint.Parent = topBar
+
 	local clockLabel = Instance.new("TextLabel")
 	clockLabel.Size = UDim2.fromOffset(145, 24)
-	clockLabel.Position = UDim2.fromOffset(14, 4)
+	clockLabel.Position = UDim2.fromOffset(12, 4)
 	clockLabel.BackgroundTransparency = 1
 	clockLabel.Font = Enum.Font.Code
 	clockLabel.Text = "DAY 1 | 06:30"
 	clockLabel.TextColor3 = ACCENT_CYAN
-	clockLabel.TextSize = 16
+	clockLabel.TextSize = 15
 	clockLabel.TextXAlignment = Enum.TextXAlignment.Left
 	clockLabel.Parent = topBar
 
 	local metaLabel = Instance.new("TextLabel")
-	metaLabel.Size = UDim2.fromOffset(230, 16)
-	metaLabel.Position = UDim2.fromOffset(14, 27)
+	metaLabel.Size = UDim2.fromOffset(235, 16)
+	metaLabel.Position = UDim2.fromOffset(12, 27)
 	metaLabel.BackgroundTransparency = 1
 	metaLabel.Font = Enum.Font.Gotham
-	metaLabel.Text = "24 Citizens | Walk up & press [E] to talk"
+	metaLabel.Text = "24 Citizens | [E] / Click NPC to Talk"
 	metaLabel.TextColor3 = TEXT_MUTED
 	metaLabel.TextSize = 11
 	metaLabel.TextXAlignment = Enum.TextXAlignment.Left
 	metaLabel.Parent = topBar
 
+	local controlsContainer = Instance.new("Frame")
+	controlsContainer.AnchorPoint = Vector2.new(1, 0.5)
+	controlsContainer.Size = UDim2.fromOffset(524, 32)
+	controlsContainer.Position = UDim2.new(1, -10, 0.5, 0)
+	controlsContainer.BackgroundTransparency = 1
+	controlsContainer.Parent = topBar
+
+	local controlsLayout = Instance.new("UIListLayout")
+	controlsLayout.FillDirection = Enum.FillDirection.Horizontal
+	controlsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
+	controlsLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	controlsLayout.Padding = UDim.new(0, 5)
+	controlsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	controlsLayout.Parent = controlsContainer
+
 	local speedButtons: { [string]: TextButton } = {}
-	local speedSpecs: { { key: string, label: string, action: "Speed0x" | "Speed1x" | "Speed5x" | "Speed20x" } } =
+	local speedSpecs: {
 		{
-			{ key = "0", label = "Pause", action = "Speed0x" },
-			{ key = "1", label = "1x", action = "Speed1x" },
-			{ key = "5", label = "5x", action = "Speed5x" },
-			{ key = "20", label = "20x", action = "Speed20x" },
+			order: number,
+			key: string,
+			label: string,
+			action: "Speed0x" | "Speed1x" | "Speed5x" | "Speed20x",
+		}
+	} =
+		{
+			{ order = 1, key = "0", label = "Pause", action = "Speed0x" },
+			{ order = 2, key = "1", label = "1x", action = "Speed1x" },
+			{ order = 3, key = "5", label = "5x", action = "Speed5x" },
+			{ order = 4, key = "20", label = "20x", action = "Speed20x" },
 		}
 
-	local btnX = 258
 	for _, spec in speedSpecs do
-		local w = if spec.key == "0" then 54 else 40
+		local w = if spec.key == "0" then 50 else 36
 		local btn = makeButton(
-			topBar,
+			controlsContainer,
 			spec.label,
 			UDim2.fromOffset(w, 30),
-			UDim2.fromOffset(btnX, 9),
+			UDim2.fromOffset(0, 0),
 			BG_CARD
 		)
-		btnX += w + 6
+		btn.LayoutOrder = spec.order
 		speedButtons[spec.key] = btn
 		btn.Activated:Connect(function()
 			callbacks.onAdminCommand({ action = spec.action })
 		end)
 	end
 
-	local coffeeBtn = makeButton(
-		topBar,
-		"Coffee Rush!",
-		UDim2.fromOffset(102, 30),
-		UDim2.fromOffset(btnX + 4, 9),
-		Color3.fromRGB(122, 74, 42),
-		Color3.fromRGB(255, 232, 198)
+	local mealBtn = makeButton(
+		controlsContainer,
+		"Meal Rush!",
+		UDim2.fromOffset(86, 30),
+		UDim2.fromOffset(0, 0),
+		Color3.fromRGB(134, 88, 36),
+		Color3.fromRGB(255, 236, 198)
 	)
+	mealBtn.LayoutOrder = 5
+	mealBtn.Activated:Connect(function()
+		callbacks.onAdminCommand({ action = "MealRush" })
+	end)
+
+	local coffeeBtn = makeButton(
+		controlsContainer,
+		"Coffee Rush!",
+		UDim2.fromOffset(94, 30),
+		UDim2.fromOffset(0, 0),
+		Color3.fromRGB(116, 64, 44),
+		Color3.fromRGB(255, 226, 202)
+	)
+	coffeeBtn.LayoutOrder = 6
 	coffeeBtn.Activated:Connect(function()
 		callbacks.onAdminCommand({ action = "CoffeeRush" })
 	end)
 
 	local directoryToggleBtn = makeButton(
-		topBar,
+		controlsContainer,
 		"Citizens (24)",
-		UDim2.fromOffset(112, 30),
-		UDim2.fromOffset(btnX + 114, 9),
+		UDim2.fromOffset(102, 30),
+		UDim2.fromOffset(0, 0),
 		Color3.fromRGB(44, 82, 128)
 	)
+	directoryToggleBtn.LayoutOrder = 7
 
 	-- 2. Collapsible Citizen Directory Drawer (Left Side)
 	local directoryFrame = Instance.new("Frame")
 	directoryFrame.Name = "CitizenDirectory"
-	directoryFrame.Size = UDim2.fromOffset(310, 460)
-	directoryFrame.Position = UDim2.fromOffset(14, 70)
+	directoryFrame.Size = UDim2.new(0, 326, 0.76, 0)
+	directoryFrame.Position = UDim2.fromOffset(12, 66)
 	directoryFrame.BackgroundColor3 = BG_DARK
-	directoryFrame.BackgroundTransparency = 0.06
+	directoryFrame.BackgroundTransparency = 0.05
 	directoryFrame.Visible = false
 	directoryFrame.Parent = screenGui
 	addCorner(directoryFrame, 10)
 	addStroke(directoryFrame, BORDER_SUBTLE, 1)
 
+	local dirSizeConstraint = Instance.new("UISizeConstraint")
+	dirSizeConstraint.MaxSize = Vector2.new(326, 480)
+	dirSizeConstraint.Parent = directoryFrame
+
 	local dirHeader = Instance.new("TextLabel")
-	dirHeader.Size = UDim2.new(1, -20, 0, 32)
-	dirHeader.Position = UDim2.fromOffset(12, 6)
+	dirHeader.Size = UDim2.new(1, -20, 0, 30)
+	dirHeader.Position = UDim2.fromOffset(12, 5)
 	dirHeader.BackgroundTransparency = 1
 	dirHeader.Font = Enum.Font.GothamBold
-	dirHeader.Text = "CITIZEN DIRECTORY (Click to Inspect / Visit)"
+	dirHeader.Text = "CITIZEN DIRECTORY (Talk / Visit)"
 	dirHeader.TextColor3 = TEXT_PRIMARY
 	dirHeader.TextSize = 12
 	dirHeader.TextXAlignment = Enum.TextXAlignment.Left
 	dirHeader.Parent = directoryFrame
 
 	local directoryList = Instance.new("ScrollingFrame")
-	directoryList.Size = UDim2.new(1, -16, 1, -46)
-	directoryList.Position = UDim2.fromOffset(8, 38)
+	directoryList.Size = UDim2.new(1, -16, 1, -42)
+	directoryList.Position = UDim2.fromOffset(8, 36)
 	directoryList.BackgroundTransparency = 1
 	directoryList.BorderSizePixel = 0
 	directoryList.ScrollBarThickness = 5
@@ -298,38 +354,44 @@ function DiagnosticUi.create(callbacks: Callbacks): DiagnosticUiController
 	dirLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	dirLayout.Parent = directoryList
 
-	-- 3. Main NPC Diagnostic Report Modal
+	-- 3. Main NPC Diagnostic Report Modal (Responsive to viewport size!)
 	local modalFrame = Instance.new("Frame")
 	modalFrame.Name = "DiagnosticModal"
-	modalFrame.Size = UDim2.fromOffset(780, 520)
-	modalFrame.Position = UDim2.new(0.5, -390, 0.5, -245)
+	modalFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+	modalFrame.Size = UDim2.fromScale(0.92, 0.82)
+	modalFrame.Position = UDim2.fromScale(0.5, 0.53)
 	modalFrame.BackgroundColor3 = BG_DARK
-	modalFrame.BackgroundTransparency = 0.03
+	modalFrame.BackgroundTransparency = 0.02
 	modalFrame.Visible = false
 	modalFrame.Parent = screenGui
 	addCorner(modalFrame, 12)
 	addStroke(modalFrame, ACCENT_CYAN, 1.5)
 
-	-- Modal Top Header
+	local modalConstraint = Instance.new("UISizeConstraint")
+	modalConstraint.MinSize = Vector2.new(540, 360)
+	modalConstraint.MaxSize = Vector2.new(820, 550)
+	modalConstraint.Parent = modalFrame
+
 	local titleLabel = Instance.new("TextLabel")
-	titleLabel.Size = UDim2.fromOffset(390, 26)
-	titleLabel.Position = UDim2.fromOffset(18, 12)
+	titleLabel.Size = UDim2.new(1, -395, 0, 24)
+	titleLabel.Position = UDim2.fromOffset(16, 10)
 	titleLabel.BackgroundTransparency = 1
 	titleLabel.Font = Enum.Font.GothamBold
 	titleLabel.Text = "CITIZEN DIAGNOSTIC REPORT"
 	titleLabel.TextColor3 = TEXT_PRIMARY
-	titleLabel.TextSize = 18
+	titleLabel.TextSize = 17
 	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+	titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
 	titleLabel.Parent = modalFrame
 
 	local originBadge = Instance.new("TextLabel")
-	originBadge.Size = UDim2.fromOffset(220, 22)
-	originBadge.Position = UDim2.fromOffset(18, 39)
+	originBadge.Size = UDim2.fromOffset(230, 20)
+	originBadge.Position = UDim2.fromOffset(16, 35)
 	originBadge.BackgroundColor3 = BG_CARD
 	originBadge.Font = Enum.Font.Code
 	originBadge.Text = "Procedural Citizen"
 	originBadge.TextColor3 = ACCENT_CYAN
-	originBadge.TextSize = 12
+	originBadge.TextSize = 11
 	originBadge.Parent = modalFrame
 	addCorner(originBadge, 5)
 
@@ -337,53 +399,74 @@ function DiagnosticUi.create(callbacks: Callbacks): DiagnosticUiController
 		modalFrame,
 		"Structured Telemetry",
 		UDim2.fromOffset(142, 28),
-		UDim2.new(1, -372, 0, 14),
+		UDim2.new(1, -368, 0, 12),
 		Color3.fromRGB(48, 96, 148)
 	)
 	local rawTabBtn = makeButton(
 		modalFrame,
 		"Raw Text Report",
-		UDim2.fromOffset(126, 28),
-		UDim2.new(1, -222, 0, 14),
+		UDim2.fromOffset(124, 28),
+		UDim2.new(1, -220, 0, 12),
 		BG_CARD
 	)
 	local closeBtn = makeButton(
 		modalFrame,
-		"Close [Esc]",
-		UDim2.fromOffset(78, 28),
-		UDim2.new(1, -88, 0, 14),
-		Color3.fromRGB(116, 46, 52)
+		"Close [X]",
+		UDim2.fromOffset(82, 28),
+		UDim2.new(1, -90, 0, 12),
+		Color3.fromRGB(126, 46, 52)
 	)
+
+	-- Spoken Quote Banner right below title
+	local speechBanner = Instance.new("Frame")
+	speechBanner.Size = UDim2.new(1, -32, 0, 34)
+	speechBanner.Position = UDim2.fromOffset(16, 60)
+	speechBanner.BackgroundColor3 = Color3.fromRGB(28, 42, 58)
+	speechBanner.BorderSizePixel = 0
+	speechBanner.Parent = modalFrame
+	addCorner(speechBanner, 7)
+
+	local speechQuoteLabel = Instance.new("TextLabel")
+	speechQuoteLabel.Size = UDim2.new(1, -16, 1, -4)
+	speechQuoteLabel.Position = UDim2.fromOffset(8, 2)
+	speechQuoteLabel.BackgroundTransparency = 1
+	speechQuoteLabel.Font = Enum.Font.GothamMedium
+	speechQuoteLabel.Text = 'Citizen says: "..."'
+	speechQuoteLabel.TextColor3 = Color3.fromRGB(216, 240, 255)
+	speechQuoteLabel.TextSize = 11
+	speechQuoteLabel.TextWrapped = true
+	speechQuoteLabel.TextXAlignment = Enum.TextXAlignment.Left
+	speechQuoteLabel.Parent = speechBanner
 
 	-- Structured View Pane
 	local structuredPane = Instance.new("Frame")
-	structuredPane.Size = UDim2.new(1, -32, 1, -78)
-	structuredPane.Position = UDim2.fromOffset(16, 68)
+	structuredPane.Size = UDim2.new(1, -32, 1, -108)
+	structuredPane.Position = UDim2.fromOffset(16, 100)
 	structuredPane.BackgroundTransparency = 1
 	structuredPane.Parent = modalFrame
 
 	local identityCard = Instance.new("Frame")
-	identityCard.Size = UDim2.new(0.49, 0, 0, 96)
+	identityCard.Size = UDim2.new(0.49, 0, 0, 88)
 	identityCard.BackgroundColor3 = BG_PANEL
 	identityCard.BorderSizePixel = 0
 	identityCard.Parent = structuredPane
 	addCorner(identityCard, 8)
 
 	local identityDetailsLabel = Instance.new("TextLabel")
-	identityDetailsLabel.Size = UDim2.new(1, -20, 1, -14)
-	identityDetailsLabel.Position = UDim2.fromOffset(10, 7)
+	identityDetailsLabel.Size = UDim2.new(1, -18, 1, -12)
+	identityDetailsLabel.Position = UDim2.fromOffset(9, 6)
 	identityDetailsLabel.BackgroundTransparency = 1
 	identityDetailsLabel.Font = Enum.Font.Code
 	identityDetailsLabel.Text = ""
 	identityDetailsLabel.TextColor3 = TEXT_PRIMARY
-	identityDetailsLabel.TextSize = 12
+	identityDetailsLabel.TextSize = 11
 	identityDetailsLabel.TextWrapped = true
 	identityDetailsLabel.TextXAlignment = Enum.TextXAlignment.Left
 	identityDetailsLabel.TextYAlignment = Enum.TextYAlignment.Top
 	identityDetailsLabel.Parent = identityCard
 
 	local statusBanner = Instance.new("Frame")
-	statusBanner.Size = UDim2.new(0.49, 0, 0, 96)
+	statusBanner.Size = UDim2.new(0.49, 0, 0, 88)
 	statusBanner.Position = UDim2.fromScale(0.51, 0)
 	statusBanner.BackgroundColor3 = BG_PANEL
 	statusBanner.BorderSizePixel = 0
@@ -391,88 +474,94 @@ function DiagnosticUi.create(callbacks: Callbacks): DiagnosticUiController
 	addCorner(statusBanner, 8)
 
 	local statusTitleLabel = Instance.new("TextLabel")
-	statusTitleLabel.Size = UDim2.new(1, -20, 0, 22)
-	statusTitleLabel.Position = UDim2.fromOffset(10, 7)
+	statusTitleLabel.Size = UDim2.new(1, -18, 0, 20)
+	statusTitleLabel.Position = UDim2.fromOffset(9, 5)
 	statusTitleLabel.BackgroundTransparency = 1
 	statusTitleLabel.Font = Enum.Font.GothamBold
 	statusTitleLabel.Text = "ACTIVE STATUS"
 	statusTitleLabel.TextColor3 = ACCENT_GREEN
-	statusTitleLabel.TextSize = 14
+	statusTitleLabel.TextSize = 13
 	statusTitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 	statusTitleLabel.Parent = statusBanner
 
 	local statusSubLabel = Instance.new("TextLabel")
-	statusSubLabel.Size = UDim2.new(1, -20, 1, -34)
-	statusSubLabel.Position = UDim2.fromOffset(10, 30)
+	statusSubLabel.Size = UDim2.new(1, -18, 1, -30)
+	statusSubLabel.Position = UDim2.fromOffset(9, 26)
 	statusSubLabel.BackgroundTransparency = 1
 	statusSubLabel.Font = Enum.Font.Code
 	statusSubLabel.Text = ""
 	statusSubLabel.TextColor3 = TEXT_PRIMARY
-	statusSubLabel.TextSize = 12
+	statusSubLabel.TextSize = 11
 	statusSubLabel.TextWrapped = true
 	statusSubLabel.TextXAlignment = Enum.TextXAlignment.Left
 	statusSubLabel.TextYAlignment = Enum.TextYAlignment.Top
 	statusSubLabel.Parent = statusBanner
 
-	-- Vitals & Routine Order Strip
+	-- 4-Bar Vitals & Routine Order Strip (Energy, Hunger, Bowel, Work Shift)
 	local vitalsCard = Instance.new("Frame")
-	vitalsCard.Size = UDim2.new(1, 0, 0, 74)
-	vitalsCard.Position = UDim2.fromOffset(0, 104)
+	vitalsCard.Size = UDim2.new(1, 0, 0, 70)
+	vitalsCard.Position = UDim2.fromOffset(0, 94)
 	vitalsCard.BackgroundColor3 = BG_PANEL
 	vitalsCard.BorderSizePixel = 0
 	vitalsCard.Parent = structuredPane
 	addCorner(vitalsCard, 8)
 
 	local energyBar =
-		makeProgressBar(vitalsCard, "ENERGY", UDim2.new(0.015, 0, 0, 8), UDim2.new(0.30, 0, 0, 32))
+		makeProgressBar(vitalsCard, "ENERGY", UDim2.new(0.015, 0, 0, 7), UDim2.new(0.225, 0, 0, 30))
+	local hungerBar = makeProgressBar(
+		vitalsCard,
+		"HUNGER (FOOD)",
+		UDim2.new(0.26, 0, 0, 7),
+		UDim2.new(0.23, 0, 0, 30)
+	)
 	local bowelBar = makeProgressBar(
 		vitalsCard,
-		"BOWEL URGENCY (POOP)",
-		UDim2.new(0.345, 0, 0, 8),
-		UDim2.new(0.31, 0, 0, 32)
+		"BOWEL (POOP)",
+		UDim2.new(0.51, 0, 0, 7),
+		UDim2.new(0.23, 0, 0, 30)
 	)
 	local workBar = makeProgressBar(
 		vitalsCard,
-		"SHIFT PROGRESS",
-		UDim2.new(0.685, 0, 0, 8),
-		UDim2.new(0.30, 0, 0, 32)
+		"SHIFT WORK",
+		UDim2.new(0.76, 0, 0, 7),
+		UDim2.new(0.225, 0, 0, 30)
 	)
 
 	local orderLabel = Instance.new("TextLabel")
-	orderLabel.Size = UDim2.new(1, -24, 0, 22)
-	orderLabel.Position = UDim2.fromOffset(12, 46)
+	orderLabel.Size = UDim2.new(1, -20, 0, 20)
+	orderLabel.Position = UDim2.fromOffset(10, 44)
 	orderLabel.BackgroundTransparency = 1
 	orderLabel.Font = Enum.Font.Code
-	orderLabel.Text = "Today's Order: WakeUp -> Poop -> Work"
+	orderLabel.Text = "Today's Order: WakeUp -> Eat -> Poop -> Work"
 	orderLabel.TextColor3 = ACCENT_AMBER
-	orderLabel.TextSize = 12
+	orderLabel.TextSize = 11
 	orderLabel.TextXAlignment = Enum.TextXAlignment.Left
 	orderLabel.TextTruncate = Enum.TextTruncate.AtEnd
 	orderLabel.Parent = vitalsCard
 
 	-- Bottom Split: Completed Timeline (Left) & Projected Remaining Plan (Right)
 	local timelineCard = Instance.new("Frame")
-	timelineCard.Size = UDim2.new(0.51, 0, 1, -186)
-	timelineCard.Position = UDim2.fromOffset(0, 186)
+	timelineCard.Size = UDim2.new(0.51, 0, 1, -172)
+	timelineCard.Position = UDim2.fromOffset(0, 172)
 	timelineCard.BackgroundColor3 = BG_PANEL
 	timelineCard.BorderSizePixel = 0
 	timelineCard.Parent = structuredPane
 	addCorner(timelineCard, 8)
 
 	local timelineHeader = Instance.new("TextLabel")
-	timelineHeader.Size = UDim2.new(1, -16, 0, 24)
+	timelineHeader.Size = UDim2.new(1, -16, 0, 22)
 	timelineHeader.Position = UDim2.fromOffset(10, 4)
 	timelineHeader.BackgroundTransparency = 1
 	timelineHeader.Font = Enum.Font.GothamBold
 	timelineHeader.Text = "TODAY'S COMPLETED & ACTIVE LOG"
 	timelineHeader.TextColor3 = ACCENT_CYAN
-	timelineHeader.TextSize = 12
+	timelineHeader.TextSize = 11
 	timelineHeader.TextXAlignment = Enum.TextXAlignment.Left
 	timelineHeader.Parent = timelineCard
 
 	local timelineScroll = Instance.new("ScrollingFrame")
-	timelineScroll.Size = UDim2.new(1, -12, 1, -34)
-	timelineScroll.Position = UDim2.fromOffset(6, 30)
+	timelineScroll.Size = UDim2.new(1, -12, 1, -30)
+	timelineScroll.Position = UDim2.fromOffset(6, 26)
 	timelineScroll.BackgroundTransparency = 1
 	timelineScroll.BorderSizePixel = 0
 	timelineScroll.ScrollBarThickness = 5
@@ -486,27 +575,27 @@ function DiagnosticUi.create(callbacks: Callbacks): DiagnosticUiController
 	timelineLayout.Parent = timelineScroll
 
 	local planCard = Instance.new("Frame")
-	planCard.Size = UDim2.new(0.475, 0, 1, -186)
-	planCard.Position = UDim2.new(0.525, 0, 0, 186)
+	planCard.Size = UDim2.new(0.475, 0, 1, -172)
+	planCard.Position = UDim2.new(0.525, 0, 0, 172)
 	planCard.BackgroundColor3 = BG_PANEL
 	planCard.BorderSizePixel = 0
 	planCard.Parent = structuredPane
 	addCorner(planCard, 8)
 
 	local planHeader = Instance.new("TextLabel")
-	planHeader.Size = UDim2.new(1, -16, 0, 24)
+	planHeader.Size = UDim2.new(1, -16, 0, 22)
 	planHeader.Position = UDim2.fromOffset(10, 4)
 	planHeader.BackgroundTransparency = 1
 	planHeader.Font = Enum.Font.GothamBold
 	planHeader.Text = "REMAINING DAY PLAN & PROJECTIONS"
 	planHeader.TextColor3 = ACCENT_GREEN
-	planHeader.TextSize = 12
+	planHeader.TextSize = 11
 	planHeader.TextXAlignment = Enum.TextXAlignment.Left
 	planHeader.Parent = planCard
 
 	local planScroll = Instance.new("ScrollingFrame")
-	planScroll.Size = UDim2.new(1, -12, 1, -34)
-	planScroll.Position = UDim2.fromOffset(6, 30)
+	planScroll.Size = UDim2.new(1, -12, 1, -30)
+	planScroll.Position = UDim2.fromOffset(6, 26)
 	planScroll.BackgroundTransparency = 1
 	planScroll.BorderSizePixel = 0
 	planScroll.ScrollBarThickness = 5
@@ -519,10 +608,10 @@ function DiagnosticUi.create(callbacks: Callbacks): DiagnosticUiController
 	planLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	planLayout.Parent = planScroll
 
-	-- Raw Text Diagnostic Pane (Copyable Monospace)
+	-- Raw Text Diagnostic Pane
 	local rawPane = Instance.new("Frame")
-	rawPane.Size = UDim2.new(1, -32, 1, -78)
-	rawPane.Position = UDim2.fromOffset(16, 68)
+	rawPane.Size = UDim2.new(1, -32, 1, -108)
+	rawPane.Position = UDim2.fromOffset(16, 100)
 	rawPane.BackgroundColor3 = BG_PANEL
 	rawPane.Visible = false
 	rawPane.Parent = modalFrame
@@ -548,7 +637,7 @@ function DiagnosticUi.create(callbacks: Callbacks): DiagnosticUiController
 	rawTextBox.Font = Enum.Font.Code
 	rawTextBox.Text = ""
 	rawTextBox.TextColor3 = TEXT_PRIMARY
-	rawTextBox.TextSize = 13
+	rawTextBox.TextSize = 12
 	rawTextBox.TextWrapped = true
 	rawTextBox.TextXAlignment = Enum.TextXAlignment.Left
 	rawTextBox.TextYAlignment = Enum.TextYAlignment.Top
@@ -569,12 +658,14 @@ function DiagnosticUi.create(callbacks: Callbacks): DiagnosticUiController
 		rawTabBtn = rawTabBtn,
 		titleLabel = titleLabel,
 		originBadge = originBadge,
+		speechQuoteLabel = speechQuoteLabel,
 		identityDetailsLabel = identityDetailsLabel,
 		statusBanner = statusBanner,
 		statusTitleLabel = statusTitleLabel,
 		statusSubLabel = statusSubLabel,
 		orderLabel = orderLabel,
 		energyBar = energyBar,
+		hungerBar = hungerBar,
 		bowelBar = bowelBar,
 		workBar = workBar,
 		timelineScroll = timelineScroll,
@@ -582,6 +673,7 @@ function DiagnosticUi.create(callbacks: Callbacks): DiagnosticUiController
 		activeCitizenId = nil,
 		activeTab = "Structured",
 		directoryOpen = false,
+		lastOpenedClock = 0,
 		callbacks = callbacks,
 	}
 
@@ -618,7 +710,7 @@ function DiagnosticUi.create(callbacks: Callbacks): DiagnosticUiController
 	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
 		if
 			not gameProcessed
-			and input.KeyCode == Enum.KeyCode.Backspace
+			and (input.KeyCode == Enum.KeyCode.Backspace or input.KeyCode == Enum.KeyCode.X)
 			and controller.modalFrame.Visible
 		then
 			DiagnosticUi.closeReport(controller)
@@ -634,7 +726,7 @@ function DiagnosticUi.updateClock(
 )
 	controller.clockLabel.Text = string.format("DAY %d | %s", payload.day, payload.clockText)
 	controller.metaLabel.Text = string.format(
-		"%d Citizens (%d Friends) | Seed #%d | [E] Talk",
+		"%d Citizens (%d Friends) | Seed #%d | [E]/Click Talk",
 		payload.population,
 		payload.friendCount,
 		payload.seed
@@ -650,6 +742,9 @@ function DiagnosticUi.renderReport(
 	controller: DiagnosticUiController,
 	report: Types.DiagnosticReport
 )
+	if controller.activeCitizenId ~= report.citizenId or not controller.modalFrame.Visible then
+		controller.lastOpenedClock = os.clock()
+	end
 	controller.activeCitizenId = report.citizenId
 	controller.modalFrame.Visible = true
 
@@ -661,9 +756,13 @@ function DiagnosticUi.renderReport(
 		report.clockText
 	)
 	controller.originBadge.Text = " " .. report.originLabel .. " "
-	controller.originBadge.TextColor3 = if string.find(report.originLabel, "Friend") ~= nil
+	controller.originBadge.TextColor3 = if string.find(report.originLabel, "Friend", 1, true)
+			~= nil
 		then ACCENT_CYAN
 		else TEXT_MUTED
+
+	controller.speechQuoteLabel.Text =
+		string.format('%s: "%s"', report.displayName, report.speechSummary)
 
 	controller.identityDetailsLabel.Text = table.concat({
 		"Home   : " .. report.homeSummary,
@@ -687,7 +786,7 @@ function DiagnosticUi.renderReport(
 	end
 	controller.statusSubLabel.Text = table.concat(statusLines, "\n")
 
-	-- Vitals bars
+	-- Vitals bars (Energy, Hunger, Bowel, Work Shift)
 	local ePct = math.clamp(report.energyPercent, 0, 100)
 	controller.energyBar.fill.Size = UDim2.fromScale(ePct / 100, 1)
 	controller.energyBar.fill.BackgroundColor3 = if ePct > 45
@@ -696,6 +795,15 @@ function DiagnosticUi.renderReport(
 		else ACCENT_RED
 	controller.energyBar.valueLabel.Text = string.format("%d%%", ePct)
 
+	local hPct = math.clamp(report.hungerPercent, 0, 100)
+	controller.hungerBar.fill.Size = UDim2.fromScale(hPct / 100, 1)
+	controller.hungerBar.fill.BackgroundColor3 = if hPct >= 82
+		then ACCENT_RED
+		elseif hPct >= 52 then ACCENT_ORANGE
+		else ACCENT_GREEN
+	controller.hungerBar.valueLabel.Text =
+		string.format("%d%% (%dx meals)", hPct, report.mealCountToday)
+
 	local bPct = math.clamp(report.bowelPercent, 0, 100)
 	controller.bowelBar.fill.Size = UDim2.fromScale(bPct / 100, 1)
 	controller.bowelBar.fill.BackgroundColor3 = if bPct >= 82
@@ -703,7 +811,7 @@ function DiagnosticUi.renderReport(
 		elseif bPct >= 52 then ACCENT_AMBER
 		else ACCENT_CYAN
 	controller.bowelBar.valueLabel.Text =
-		string.format("%d%% (%dx today)", bPct, report.poopCountToday)
+		string.format("%d%% (%dx poops)", bPct, report.poopCountToday)
 
 	local wPct = math.clamp(report.workCompletionPercent, 0, 100)
 	controller.workBar.fill.Size = UDim2.fromScale(wPct / 100, 1)
@@ -711,13 +819,13 @@ function DiagnosticUi.renderReport(
 	controller.workBar.valueLabel.Text = report.workProgressText
 
 	controller.orderLabel.Text = string.format(
-		"Routine Sequence Today: [%s]  |  Detours: %d  |  Interrupts: %d",
+		"Routine Order Today: [%s]  |  Detours: %d  |  Interrupts: %d",
 		report.routineOrderText,
 		report.detoursToday,
 		report.interruptsToday
 	)
 
-	-- Timeline entries
+	-- Timeline entries (using plain substring search)
 	clearListChildren(controller.timelineScroll)
 	for idx, logLine in report.completedLogs do
 		local row = Instance.new("TextLabel")
@@ -729,10 +837,11 @@ function DiagnosticUi.renderReport(
 		row.BorderSizePixel = 0
 		row.Font = Enum.Font.Code
 		row.Text = " " .. logLine
-		row.TextColor3 = if string.find(logLine, "%[!]") ~= nil
+		row.TextColor3 = if string.find(logLine, "[!]", 1, true) ~= nil
 			then ACCENT_RED
-			elseif string.find(logLine, "%[~]") ~= nil then ACCENT_AMBER
-			elseif string.find(logLine, "%[P]") ~= nil then Color3.fromRGB(244, 168, 120)
+			elseif string.find(logLine, "[~]", 1, true) ~= nil then ACCENT_AMBER
+			elseif string.find(logLine, "[E]", 1, true) ~= nil then ACCENT_GREEN
+			elseif string.find(logLine, "[P]", 1, true) ~= nil then ACCENT_ORANGE
 			else TEXT_PRIMARY
 		row.TextSize = 11
 		row.TextWrapped = true
@@ -780,8 +889,9 @@ function DiagnosticUi.renderReport(
 		lbl.BackgroundTransparency = 1
 		lbl.Font = Enum.Font.Code
 		lbl.Text = stepText
-		lbl.TextColor3 = if string.find(step.activity, "bathroom") ~= nil
+		lbl.TextColor3 = if string.find(step.activity, "bathroom", 1, true) ~= nil
 			then ACCENT_AMBER
+			elseif string.find(step.activity, "meal", 1, true) ~= nil then ACCENT_GREEN
 			else TEXT_PRIMARY
 		lbl.TextSize = 11
 		lbl.TextWrapped = true
@@ -828,18 +938,23 @@ function DiagnosticUi.refreshDirectory(controller: DiagnosticUiController)
 		subLbl.Position = UDim2.fromOffset(8, 24)
 		subLbl.BackgroundTransparency = 1
 		subLbl.Font = Enum.Font.Code
-		subLbl.Text = string.format("%s | WC:%d%%", item.activity, item.bowelPercent)
+		subLbl.Text = string.format(
+			"%s | Food:%d%% WC:%d%%",
+			item.activity,
+			item.hungerPercent,
+			item.bowelPercent
+		)
 		subLbl.TextColor3 = if item.isInterrupted then ACCENT_RED else TEXT_MUTED
-		subLbl.TextSize = 11
+		subLbl.TextSize = 10
 		subLbl.TextXAlignment = Enum.TextXAlignment.Left
 		subLbl.TextTruncate = Enum.TextTruncate.AtEnd
 		subLbl.Parent = row
 
 		local inspectBtn = makeButton(
 			row,
-			"Report",
-			UDim2.fromOffset(50, 28),
-			UDim2.new(1, -108, 0, 9),
+			"Talk",
+			UDim2.fromOffset(48, 28),
+			UDim2.new(1, -106, 0, 9),
 			Color3.fromRGB(46, 86, 134)
 		)
 		inspectBtn.Activated:Connect(function()
@@ -852,7 +967,7 @@ function DiagnosticUi.refreshDirectory(controller: DiagnosticUiController)
 		local visitBtn = makeButton(
 			row,
 			"Visit",
-			UDim2.fromOffset(46, 28),
+			UDim2.fromOffset(48, 28),
 			UDim2.new(1, -52, 0, 9),
 			Color3.fromRGB(52, 114, 86)
 		)

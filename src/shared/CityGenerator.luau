@@ -23,14 +23,20 @@ local RESIDENTIAL_NAMES: { string } = {
 local WORKPLACE_NAMES: { string } = {
 	"OmniCorp Office",
 	"Pixel Foundry",
-	"Bean & Byte Roasters",
 	"Metro Dispatch Hub",
 	"Civic Printworks",
 	"Gearworks Lab",
 	"Apex Analytics",
 	"Starlight Logistics",
-	"brick & Mortar Supply",
+	"Brick & Mortar Supply",
 	"CloudNine Bureau",
+}
+
+local CAFE_NAMES: { string } = {
+	"Bean & Byte Cafe",
+	"Sunrise Noodle Bar",
+	"Cornerstone Diner",
+	"Golden Waffle House",
 }
 
 local RESIDENTIAL_PALETTES: { { wall: Types.Rgb, accent: Types.Rgb } } = {
@@ -45,7 +51,11 @@ local WORKPLACE_PALETTES: { { wall: Types.Rgb, accent: Types.Rgb } } = {
 	{ wall = { r = 172, g = 194, b = 214 }, accent = { r = 52, g = 98, b = 148 } },
 	{ wall = { r = 196, g = 202, b = 208 }, accent = { r = 68, g = 82, b = 98 } },
 	{ wall = { r = 182, g = 208, b = 198 }, accent = { r = 46, g = 124, b = 108 } },
-	{ wall = { r = 212, g = 198, b = 174 }, accent = { r = 168, g = 104, b = 44 } },
+}
+
+local CAFE_PALETTES: { { wall: Types.Rgb, accent: Types.Rgb } } = {
+	{ wall = { r = 236, g = 210, b = 172 }, accent = { r = 192, g = 84, b = 52 } },
+	{ wall = { r = 226, g = 194, b = 182 }, accent = { r = 166, g = 62, b = 74 } },
 }
 
 local function vec3(x: number, y: number, z: number): Types.Vec3
@@ -159,12 +169,10 @@ function CityGenerator.generate(config: Types.CityConfig): Types.City
 	end
 
 	-- 1. Build Road Grid (horizontal streets, vertical avenues, intersections)
-	local roadCounter = 0
 	for r = 0, rows do
 		local roadZ = originZ + roadWidth * 0.5 + r * pitch
 		for c = 1, cols do
 			local cx, _ = blockCenter(1, c)
-			roadCounter += 1
 			local road: Types.RoadSegment = {
 				id = string.format("Road_H_%d_%d", r, c),
 				center = vec3(cx, 0, roadZ),
@@ -178,7 +186,6 @@ function CityGenerator.generate(config: Types.CityConfig): Types.City
 		local roadX = originX + roadWidth * 0.5 + c * pitch
 		for r = 1, rows do
 			local _, cz = blockCenter(r, 1)
-			roadCounter += 1
 			local road: Types.RoadSegment = {
 				id = string.format("Road_V_%d_%d", r, c),
 				center = vec3(roadX, 0, cz),
@@ -192,7 +199,6 @@ function CityGenerator.generate(config: Types.CityConfig): Types.City
 		local roadZ = originZ + roadWidth * 0.5 + r * pitch
 		for c = 0, cols do
 			local roadX = originX + roadWidth * 0.5 + c * pitch
-			roadCounter += 1
 			local road: Types.RoadSegment = {
 				id = string.format("Road_X_%d_%d", r, c),
 				center = vec3(roadX, 0, roadZ),
@@ -287,12 +293,14 @@ function CityGenerator.generate(config: Types.CityConfig): Types.City
 	end
 	rng:shuffle(lotSpecs)
 
-	-- Ensure balanced Residential (~56%) and Workplace (~44%) mix
+	-- Ensure balanced Residential (~56%), Workplace, and dedicated Cafe/Diner mix
 	local residentialLotCount = math.max(2, math.ceil(#lotSpecs * 0.56))
 	local residentialNamesPool = table.clone(RESIDENTIAL_NAMES)
 	local workplaceNamesPool = table.clone(WORKPLACE_NAMES)
+	local cafeNamesPool = table.clone(CAFE_NAMES)
 	rng:shuffle(residentialNamesPool)
 	rng:shuffle(workplaceNamesPool)
+	rng:shuffle(cafeNamesPool)
 
 	local buildingCounter = 0
 	local stationCounter = 0
@@ -310,6 +318,7 @@ function CityGenerator.generate(config: Types.CityConfig): Types.City
 			then "B"
 			elseif kind == "Workstation" then "W"
 			elseif kind == "Toilet" then "T"
+			elseif kind == "Dining" then "D"
 			else "L"
 		local stationId = string.format("%s-%02d", prefix, stationCounter)
 		local nodeId = "StationNode_" .. stationId
@@ -331,15 +340,15 @@ function CityGenerator.generate(config: Types.CityConfig): Types.City
 		return station
 	end
 
-	-- 4. Instantiate Central Civic Plaza + 4-Stall Public Restroom Pavilion
+	-- 4. Instantiate Central Civic Plaza + 4-Stall Public Restroom Pavilion + Outdoor Food Patio
 	local plazaCx, plazaCz = blockCenter(plazaRow, plazaCol)
-	local spawnPosition = vec3(plazaCx, 3, plazaCz + 10)
+	local spawnPosition = vec3(plazaCx, 3, plazaCz + 8)
 
 	do
 		buildingCounter += 1
 		local buildingId = string.format("Bldg_%02d", buildingCounter)
-		local bCenter = vec3(plazaCx, 0, plazaCz - 18)
-		local bSize = vec3(44, 12, 22)
+		local bCenter = vec3(plazaCx, 0, plazaCz - 19)
+		local bSize = vec3(44, 12, 20)
 		local doorPos = vec3(plazaCx, 0, bCenter.z - bSize.z * 0.5)
 		local frontagePos = vec3(plazaCx, 0, plazaCz - sidewalkOffset)
 		local interiorPos = vec3(plazaCx, 0, bCenter.z - 2)
@@ -361,7 +370,7 @@ function CityGenerator.generate(config: Types.CityConfig): Types.City
 		connectNodes(navNodes, frontageId, doorId)
 		connectNodes(navNodes, doorId, interiorId)
 
-		-- Also connect south plaza promenade so people cutting across the park can enter smoothly
+		-- South plaza promenade & patio hub
 		local southPromenadeId = buildingId .. "_PlazaSouth"
 		registerNode(
 			southPromenadeId,
@@ -376,13 +385,13 @@ function CityGenerator.generate(config: Types.CityConfig): Types.City
 			southPromenadeId
 		)
 		local centerHubId = buildingId .. "_PlazaHub"
-		registerNode(centerHubId, vec3(plazaCx, 0, plazaCz + 8), "Frontage", buildingId)
+		registerNode(centerHubId, vec3(plazaCx, 0, plazaCz + 10), "Frontage", buildingId)
 		connectNodes(navNodes, southPromenadeId, centerHubId)
-		-- Route around pavilion exterior to frontage
+
 		local eastWalkId = buildingId .. "_PlazaEastWalk"
 		local westWalkId = buildingId .. "_PlazaWestWalk"
-		registerNode(eastWalkId, vec3(plazaCx + 26, 0, plazaCz - 12), "Frontage", buildingId)
-		registerNode(westWalkId, vec3(plazaCx - 26, 0, plazaCz - 12), "Frontage", buildingId)
+		registerNode(eastWalkId, vec3(plazaCx + 26, 0, plazaCz - 10), "Frontage", buildingId)
+		registerNode(westWalkId, vec3(plazaCx - 26, 0, plazaCz - 10), "Frontage", buildingId)
 		connectNodes(navNodes, centerHubId, eastWalkId)
 		connectNodes(navNodes, centerHubId, westWalkId)
 		connectNodes(navNodes, eastWalkId, frontageId)
@@ -395,21 +404,40 @@ function CityGenerator.generate(config: Types.CityConfig): Types.City
 				buildingId,
 				"Toilet",
 				string.format("Central Public Stall #%d", idx),
-				vec3(bCenter.x + xOff, 0, bCenter.z + 5),
+				vec3(bCenter.x + xOff, 0, bCenter.z + 4),
 				0,
 				interiorId
 			)
 			table.insert(stationIds, stall.id)
 		end
 
+		-- Outdoor Plaza Food Patio Tables (east & west of central lawn)
+		local patioCoords = {
+			{ x = -22, z = 4 },
+			{ x = -22, z = 16 },
+			{ x = 22, z = 4 },
+			{ x = 22, z = 16 },
+		}
+		for idx, coord in patioCoords do
+			local patioTable = registerStation(
+				buildingId,
+				"Dining",
+				string.format("Plaza Food Patio #%d", idx),
+				vec3(plazaCx + coord.x, 0, plazaCz + coord.z),
+				0,
+				centerHubId
+			)
+			table.insert(stationIds, patioTable.id)
+		end
+
 		-- Park benches in the plaza
-		local benchOffsets = { -14, 14 }
+		local benchOffsets = { -12, 12 }
 		for idx, xOff in benchOffsets do
 			local bench = registerStation(
 				buildingId,
 				"Lounge",
 				string.format("Central Plaza Bench #%d", idx),
-				vec3(plazaCx + xOff, 0, plazaCz + 16),
+				vec3(plazaCx + xOff, 0, plazaCz + 18),
 				0,
 				centerHubId
 			)
@@ -418,7 +446,7 @@ function CityGenerator.generate(config: Types.CityConfig): Types.City
 
 		local publicPavilion: Types.Building = {
 			id = buildingId,
-			name = "Central Park Comfort Station",
+			name = "Central Park Plaza & Comfort Station",
 			kind = "PublicRestroom",
 			blockRow = plazaRow,
 			blockCol = plazaCol,
@@ -438,19 +466,27 @@ function CityGenerator.generate(config: Types.CityConfig): Types.City
 		buildingsById[buildingId] = publicPavilion
 	end
 
-	-- 5. Instantiate Residential & Workplace Buildings across Surrounding Lots
+	-- 5. Instantiate Residential, Cafe/Diner, & Workplace Buildings across Surrounding Lots
 	local resNameIdx = 0
 	local workNameIdx = 0
+	local cafeNameIdx = 0
+	local commercialIdx = 0
 
 	for idx, spec in lotSpecs do
 		buildingCounter += 1
 		local buildingId = string.format("Bldg_%02d", buildingCounter)
 		local isResidential = (idx <= residentialLotCount)
-		local kind: Types.BuildingKind = if isResidential then "Residential" else "Workplace"
+		local kind: Types.BuildingKind
+		if isResidential then
+			kind = "Residential"
+		else
+			commercialIdx += 1
+			-- Make 2 commercial lots dedicated Cafes/Diners and the rest Offices/Workshops
+			kind = if commercialIdx <= 2 then "Cafe" else "Workplace"
+		end
 
 		local cx, cz = blockCenter(spec.row, spec.col)
 		local sign = if spec.lotSide == "North" then -1 else 1
-		-- Lot center offset toward North (-Z) or South (+Z) edge of the 88x88 block
 		local bWidth = 68
 		local bDepth = 32
 		local bHeight = if isResidential then 13 else 15
@@ -459,7 +495,7 @@ function CityGenerator.generate(config: Types.CityConfig): Types.City
 		local doorZ = bCenterZ + sign * (bDepth * 0.5)
 		local doorPos = vec3(cx, 0, doorZ)
 		local frontagePos = vec3(cx, 0, cz + sign * sidewalkOffset)
-		local interiorPos = vec3(cx, 0, bCenterZ + sign * 4)
+		local interiorPos = vec3(cx, 0, bCenterZ + sign * 5)
 		local doorFacingYawDeg = if spec.lotSide == "North" then 0 else 180
 
 		local frontageId = buildingId .. "_Frontage"
@@ -502,14 +538,14 @@ function CityGenerator.generate(config: Types.CityConfig): Types.City
 		local backZ = bCenterZ - sign * 8
 		local midZ = bCenterZ + sign * 3
 
-		if isResidential then
+		if kind == "Residential" then
 			resNameIdx += 1
 			local baseName = residentialNamesPool[((resNameIdx - 1) % #residentialNamesPool) + 1]
 			bName = string.format("%s (%s)", baseName, blockCode)
 			palette = rng:pick(RESIDENTIAL_PALETTES)
 
-			-- 3 Beds along back wall (left & center), 3 Lounge spots, 1 Shared Bathroom Stall on far right
-			local bedOffsets = { -24, -10, 4 }
+			-- 3 Beds, 3 Lounges, 2 Home Kitchen Dining seats, 1 Shared Bathroom Stall
+			local bedOffsets = { -25, -14, -3 }
 			for unitIdx, xOff in bedOffsets do
 				local bed = registerStation(
 					buildingId,
@@ -532,6 +568,18 @@ function CityGenerator.generate(config: Types.CityConfig): Types.City
 				table.insert(stationIds, lounge.id)
 			end
 
+			for seatIdx, zPos in { backZ, midZ } do
+				local kitchenSeat = registerStation(
+					buildingId,
+					"Dining",
+					string.format("%s Kitchen Table #%d", blockCode, seatIdx),
+					vec3(cx + 11, 0, zPos),
+					doorFacingYawDeg,
+					interiorId
+				)
+				table.insert(stationIds, kitchenSeat.id)
+			end
+
 			local homeToilet = registerStation(
 				buildingId,
 				"Toilet",
@@ -541,14 +589,61 @@ function CityGenerator.generate(config: Types.CityConfig): Types.City
 				interiorId
 			)
 			table.insert(stationIds, homeToilet.id)
+		elseif kind == "Cafe" then
+			cafeNameIdx += 1
+			local baseName = cafeNamesPool[((cafeNameIdx - 1) % #cafeNamesPool) + 1]
+			bName = string.format("%s (%s)", baseName, blockCode)
+			palette = rng:pick(CAFE_PALETTES)
+
+			-- 3 Staff Workstations (counters/kitchen) + 4 Customer Dining Booths + 1 Restroom
+			local counterOffsets = { -25, -16, -7 }
+			for deskIdx, xOff in counterOffsets do
+				local counter = registerStation(
+					buildingId,
+					"Workstation",
+					string.format("%s Service Counter #%d", blockCode, deskIdx),
+					vec3(cx + xOff, 0, backZ),
+					doorFacingYawDeg,
+					interiorId
+				)
+				table.insert(stationIds, counter.id)
+			end
+
+			local boothCoords = {
+				{ x = 5, z = backZ },
+				{ x = 14, z = backZ },
+				{ x = 5, z = midZ },
+				{ x = 14, z = midZ },
+			}
+			for boothIdx, bc in boothCoords do
+				local booth = registerStation(
+					buildingId,
+					"Dining",
+					string.format("%s Booth #%d", bName, boothIdx),
+					vec3(cx + bc.x, 0, bc.z),
+					doorFacingYawDeg,
+					interiorId
+				)
+				table.insert(stationIds, booth.id)
+			end
+
+			local cafeToilet = registerStation(
+				buildingId,
+				"Toilet",
+				string.format("%s Restroom", blockCode),
+				vec3(cx + 25, 0, backZ),
+				doorFacingYawDeg,
+				interiorId
+			)
+			table.insert(stationIds, cafeToilet.id)
 		else
 			workNameIdx += 1
 			local baseName = workplaceNamesPool[((workNameIdx - 1) % #workplaceNamesPool) + 1]
 			bName = string.format("%s (%s)", baseName, blockCode)
 			palette = rng:pick(WORKPLACE_PALETTES)
 
-			-- 4 Workstations + 1 or 2 Workplace Toilet Stalls
-			local deskOffsets = { -25, -13, 1, 13 }
+			-- 4 Workstations + 2 Breakroom Dining Tables + 1 or 2 Workplace Toilet Stalls
+			local deskOffsets = { -25, -14, -3, 8 }
 			for deskIdx, xOff in deskOffsets do
 				local desk = registerStation(
 					buildingId,
@@ -559,6 +654,19 @@ function CityGenerator.generate(config: Types.CityConfig): Types.City
 					interiorId
 				)
 				table.insert(stationIds, desk.id)
+			end
+
+			local breakroomOffsets = { -20, -9 }
+			for brIdx, xOff in breakroomOffsets do
+				local breakTable = registerStation(
+					buildingId,
+					"Dining",
+					string.format("%s Breakroom Table #%d", blockCode, brIdx),
+					vec3(cx + xOff, 0, midZ),
+					doorFacingYawDeg,
+					interiorId
+				)
+				table.insert(stationIds, breakTable.id)
 			end
 
 			local stallCount = if workNameIdx % 2 == 1 then 2 else 1
@@ -598,7 +706,7 @@ function CityGenerator.generate(config: Types.CityConfig): Types.City
 		buildingsById[buildingId] = building
 	end
 
-	-- Connect mid-block crosswalks between directly opposing North/South building frontages across horizontal streets
+	-- Connect mid-block crosswalks between directly opposing North/South building frontages
 	for _, bA in buildings do
 		for _, bB in buildings do
 			if bA.id < bB.id and bA.blockCol == bB.blockCol then

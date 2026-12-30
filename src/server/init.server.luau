@@ -36,6 +36,10 @@ local openCitizenReportEvent = Instance.new("RemoteEvent")
 openCitizenReportEvent.Name = Remotes.OPEN_CITIZEN_REPORT
 openCitizenReportEvent.Parent = remotesFolder
 
+local talkToCitizenEvent = Instance.new("RemoteEvent")
+talkToCitizenEvent.Name = Remotes.TALK_TO_CITIZEN
+talkToCitizenEvent.Parent = remotesFolder
+
 local clockSyncEvent = Instance.new("RemoteEvent")
 clockSyncEvent.Name = Remotes.CLOCK_SYNC
 clockSyncEvent.Parent = remotesFolder
@@ -54,36 +58,71 @@ end
 local sim = Simulation.new({
 	seed = citySeed,
 	population = 24,
-	startMinuteOfDay = 390, -- 06:30 AM so morning wake-ups & commutes start right away
+	startMinuteOfDay = 390, -- 06:30 AM
 	friends = initialFriends,
 })
 
 local cityVisuals = CityBuilder.build(sim.city)
 local citizensFolder = NpcSpawner.createCitizensFolder()
 local rigsById: { [string]: NpcSpawner.NpcRigEntry } = {}
+local spawnGenById: { [string]: number } = {}
 
--- Default: 1 real second = 1 simulated minute (24 real minutes per full 24h cycle)
 local timeScale = 1.0
 
 local function onPlayerTalkToCitizen(player: Player, citizenId: string)
 	local report = Diagnostics.buildReport(sim, citizenId)
-	if report ~= nil then
-		openCitizenReportEvent:FireClient(player, report)
+	if report == nil then
+		return
 	end
+
+	local rig = rigsById[citizenId]
+	if rig ~= nil then
+		NpcSpawner.showSpeechBubble(rig, report.speechSummary)
+	end
+
+	openCitizenReportEvent:FireClient(player, report)
 end
 
--- Spawn all citizens asynchronously in parallel tasks so avatar loading doesn't stall boot
-for _, citizen in sim.citizens do
+-- Client can also trigger talk explicitly (from ProximityPromptService or proximity E/F key)
+talkToCitizenEvent.OnServerEvent:Connect(function(player: Player, citizenIdArg: unknown)
+	if type(citizenIdArg) == "string" then
+		onPlayerTalkToCitizen(player, citizenIdArg)
+	end
+end)
+
+local function spawnOrReplaceRigAsync(citizen: Types.Citizen)
+	local nextGen = (spawnGenById[citizen.id] or 0) + 1
+	spawnGenById[citizen.id] = nextGen
+
 	task.spawn(function()
 		local friendDesc: HumanoidDescription? = nil
 		if citizen.origin == "Friend" and citizen.friendUserId ~= nil then
 			friendDesc = FriendPool.getFriendDescription(citizen.friendUserId)
 		end
+
+		-- Abort if a newer spawn superseded this one while fetching HumanoidDescription
+		if spawnGenById[citizen.id] ~= nextGen then
+			return
+		end
+
 		local entry =
 			NpcSpawner.spawnCitizen(citizensFolder, citizen, friendDesc, onPlayerTalkToCitizen)
+		if spawnGenById[citizen.id] ~= nextGen then
+			entry.model:Destroy()
+			return
+		end
+
+		local oldRig = rigsById[citizen.id]
+		if oldRig ~= nil then
+			oldRig.model:Destroy()
+		end
 		rigsById[citizen.id] = entry
 		NpcSpawner.updateRigPose(entry, citizen, 0, timeScale)
 	end)
+end
+
+for _, citizen in sim.citizens do
+	spawnOrReplaceRigAsync(citizen)
 end
 
 -- 3. Harvest Joining Players' Friends & Upgrade Procedural NPC Slots Live
@@ -104,24 +143,7 @@ local function harvestAndHydrateForPlayer(player: Player)
 
 		local upgradedCitizens = Simulation.applyFriends(sim, friends)
 		for _, citizen in upgradedCitizens do
-			task.spawn(function()
-				local friendDesc: HumanoidDescription? = nil
-				if citizen.friendUserId ~= nil then
-					friendDesc = FriendPool.getFriendDescription(citizen.friendUserId)
-				end
-				local oldRig = rigsById[citizen.id]
-				if oldRig ~= nil then
-					oldRig.model:Destroy()
-				end
-				local newRig = NpcSpawner.spawnCitizen(
-					citizensFolder,
-					citizen,
-					friendDesc,
-					onPlayerTalkToCitizen
-				)
-				rigsById[citizen.id] = newRig
-				NpcSpawner.updateRigPose(newRig, citizen, 0, timeScale)
-			end)
+			spawnOrReplaceRigAsync(citizen)
 		end
 	end)
 end
@@ -173,6 +195,7 @@ getCityOverviewFn.OnServerInvoke = function(_player: Player): { Remotes.CitizenD
 			origin = c.origin,
 			jobTitle = c.jobTitle,
 			activity = c.activity,
+			hungerPercent = math.clamp(math.floor(c.needs.hunger + 0.5), 0, 100),
 			bowelPercent = math.clamp(math.floor(c.needs.bowel + 0.5), 0, 100),
 			energyPercent = math.clamp(100 - math.floor(c.needs.fatigue + 0.5), 0, 100),
 			isInterrupted = c.interruptReason ~= nil,
@@ -202,7 +225,6 @@ adminCommandEvent.OnServerEvent:Connect(function(player: Player, payloadArg: unk
 		return
 	end
 
-	-- Focusing/teleporting near an NPC to inspect them is open to all players
 	if action == "FocusCitizen" then
 		local citizenId = payload.citizenId
 		if type(citizenId) == "string" then
@@ -234,6 +256,8 @@ adminCommandEvent.OnServerEvent:Connect(function(player: Player, payloadArg: unk
 		timeScale = 5
 	elseif action == "Speed20x" then
 		timeScale = 20
+	elseif action == "MealRush" then
+		Simulation.triggerMealRush(sim, 38)
 	elseif action == "CoffeeRush" then
 		Simulation.triggerCoffeeRush(sim, 34)
 	end

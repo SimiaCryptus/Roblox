@@ -11,6 +11,8 @@ local ACTIVITY_LABELS: { [Types.ActivityKind]: string } = {
 	WakingUp = "Waking Up",
 	CommutingToWork = "Commuting to Work",
 	Working = "Working Shift",
+	SeekingFood = "Heading to Eat",
+	Eating = "Eating Meal",
 	SeekingToilet = "Heading to Restroom",
 	Pooping = "Using Restroom (Pooping)",
 	CommutingHome = "Commuting Home",
@@ -37,7 +39,6 @@ local function describeCurrentLocation(city: Types.City, citizen: Types.Citizen)
 		end
 	end
 
-	-- Find closest building to give a street address reference
 	local closestName = "City Sidewalk"
 	local closestDist = math.huge
 	for _, bldg in city.buildings do
@@ -70,6 +71,7 @@ local function describeDestination(city: Types.City, citizen: Types.Citizen): st
 	if
 		citizen.activity == "CommutingToWork"
 		or citizen.activity == "CommutingHome"
+		or citizen.activity == "SeekingFood"
 		or citizen.activity == "SeekingToilet"
 	then
 		local eta = estimatePathRemainingMinutes(city, citizen)
@@ -84,9 +86,14 @@ local function describeDestination(city: Types.City, citizen: Types.Citizen): st
 			end
 		end
 		return string.format("En route to %s (ETA ~%s)", targetLabel, TimeUtil.formatDuration(eta))
-	elseif citizen.activity == "Pooping" or citizen.activity == "WakingUp" then
+	elseif
+		citizen.activity == "Pooping"
+		or citizen.activity == "Eating"
+		or citizen.activity == "WakingUp"
+	then
 		local actLabel = if citizen.activity == "Pooping"
 			then "Using Restroom (Pooping)"
+			elseif citizen.activity == "Eating" then "Eating Meal"
 			else "Waking Up"
 		return string.format(
 			"Completing %s (~%s left)",
@@ -141,9 +148,28 @@ local function buildProjectedPlan(
 		})
 	end
 
-	-- 1. Immediate active completion if mid-interrupt / mid-action
+	-- 1. Immediate active completion if mid-meal or mid-bathroom
 	local cursor = now
-	if citizen.activity == "Pooping" or citizen.activity == "SeekingToilet" then
+	if citizen.activity == "Eating" or citizen.activity == "SeekingFood" then
+		local transitEta = if citizen.activity == "SeekingFood"
+			then math.ceil(estimatePathRemainingMinutes(city, citizen))
+			else 0
+		local finishOffset = transitEta
+			+ (
+				if citizen.activity == "Eating"
+					then math.ceil(citizen.actionRemainingMinutes)
+					else citizen.mealDurationMinutes
+			)
+		local endMin = TimeUtil.normalizeMinute(cursor + math.max(2, finishOffset))
+		addStep(
+			cursor,
+			endMin,
+			"Finish eating meal & reset hunger to 0%",
+			describeCurrentLocation(city, citizen),
+			string.format("Digestion adds ~%d%% bowel urgency", math.floor(citizen.mealBowelBoost))
+		)
+		cursor = endMin
+	elseif citizen.activity == "Pooping" or citizen.activity == "SeekingToilet" then
 		local transitEta = if citizen.activity == "SeekingToilet"
 			then math.ceil(estimatePathRemainingMinutes(city, citizen))
 			else 0
@@ -154,14 +180,14 @@ local function buildProjectedPlan(
 					else citizen.poopDurationMinutes
 			)
 		local endMin = TimeUtil.normalizeMinute(cursor + math.max(2, finishOffset))
+		local resumeAct = citizen.resumeActivity
 		addStep(
 			cursor,
 			endMin,
 			"Finish restroom stop & reset bowel need to 0%",
 			describeCurrentLocation(city, citizen),
-			if citizen.resumeActivity ~= nil
-				then "Then resume "
-					.. (ACTIVITY_LABELS[citizen.resumeActivity] or citizen.resumeActivity)
+			if resumeAct ~= nil
+				then "Then resume " .. (ACTIVITY_LABELS[resumeAct] or resumeAct)
 				else nil
 		)
 		cursor = endMin
@@ -177,6 +203,7 @@ local function buildProjectedPlan(
 			| "ShiftEnd"
 			| "ArriveHome"
 			| "Bedtime"
+			| "EstMeal"
 			| "EstPoop",
 	}
 
@@ -207,6 +234,24 @@ local function buildProjectedPlan(
 		},
 	}
 
+	-- Predict next meal break
+	local currentHunger = if citizen.activity == "Eating"
+			or citizen.activity == "SeekingFood"
+		then 0
+		else citizen.needs.hunger
+	local targetHunger = citizen.comfortHungerThreshold
+	local remainingHungerMargin = math.max(12, targetHunger - currentHunger)
+	local estMinsToMeal =
+		math.floor(remainingHungerMargin / math.max(0.04, citizen.hungerRatePerMinute))
+	if estMinsToMeal > 5 and estMinsToMeal <= 1080 then
+		local mealMarker: EventMarker = {
+			offsetFromCursor = estMinsToMeal,
+			minuteOfDay = TimeUtil.normalizeMinute(cursor + estMinsToMeal),
+			kind = "EstMeal",
+		}
+		table.insert(markers, mealMarker)
+	end
+
 	-- Predict next bowel threshold crossing
 	local currentBowel = if citizen.activity == "Pooping"
 			or citizen.activity == "SeekingToilet"
@@ -229,7 +274,6 @@ local function buildProjectedPlan(
 		return a.offsetFromCursor < b.offsetFromCursor
 	end)
 
-	-- Add current ongoing block up to first major schedule transition if meaningful
 	local inWorkNow = TimeUtil.isMinuteInWindow(cursor, departWorkMin, citizen.shiftEndMinute)
 	local inSleepNow =
 		TimeUtil.isMinuteInWindow(cursor, citizen.plannedSleepMinute, citizen.effectiveWakeMinute)
@@ -240,8 +284,11 @@ local function buildProjectedPlan(
 			citizen.shiftEndMinute,
 			string.format("Work shift as %s", citizen.jobTitle),
 			workName,
-			if citizen.needs.bowel >= citizen.comfortBowelThreshold
-				then "High likelihood of mid-shift bathroom break"
+			if citizen.needs.hunger >= citizen.comfortHungerThreshold
+				then "Lunch break imminent"
+				elseif
+					citizen.needs.bowel >= citizen.comfortBowelThreshold
+				then "Restroom break likely"
 				else nil
 		)
 	elseif inSleepNow then
@@ -262,7 +309,7 @@ local function buildProjectedPlan(
 				addStep(
 					m.minuteOfDay,
 					wakeEnd,
-					"Wake up & morning routine",
+					"Wake up, breakfast & morning routine",
 					homeName,
 					string.format(
 						"Morning bowel spike +%d%% expected",
@@ -290,7 +337,7 @@ local function buildProjectedPlan(
 					addStep(
 						arriveHomeMin,
 						citizen.plannedSleepMinute,
-						"Unwind / relax at home",
+						"Dinner & unwind at home",
 						homeName,
 						nil
 					)
@@ -302,6 +349,16 @@ local function buildProjectedPlan(
 					"Go to bed & sleep",
 					homeName,
 					nil
+				)
+			elseif m.kind == "EstMeal" then
+				local mealEnd =
+					TimeUtil.normalizeMinute(m.minuteOfDay + citizen.mealDurationMinutes)
+				addStep(
+					m.minuteOfDay,
+					mealEnd,
+					"Projected meal break (eat)",
+					"Home kitchen / Cafe / Breakroom",
+					string.format("Est. hunger threshold (~%d%%)", math.floor(targetHunger))
 				)
 			elseif m.kind == "EstPoop" then
 				local poopEnd =
@@ -378,6 +435,7 @@ function Diagnostics.buildReport(
 
 	local fatiguePct = math.clamp(math.floor(citizen.needs.fatigue + 0.5), 0, 100)
 	local energyPct = 100 - fatiguePct
+	local hungerPct = math.clamp(math.floor(citizen.needs.hunger + 0.5), 0, 100)
 	local bowelPct = math.clamp(math.floor(citizen.needs.bowel + 0.5), 0, 100)
 
 	local shiftTarget = math.max(1, citizen.dailyStats.shiftTargetMinutes)
@@ -406,6 +464,7 @@ function Diagnostics.buildReport(
 		local tag = if entry.isInterrupt
 			then "[!]"
 			elseif entry.category == "Detour" then "[~]"
+			elseif entry.category == "Eat" or entry.category == "Food" then "[E]"
 			elseif entry.category == "Poop" then "[P]"
 			else "   "
 		table.insert(
@@ -415,8 +474,23 @@ function Diagnostics.buildReport(
 	end
 
 	local projectedPlan = buildProjectedPlan(sim, citizen)
+	local nextStepSummary = if #projectedPlan > 0
+		then string.format("Next: %s (%s)", projectedPlan[1].activity, projectedPlan[1].timeLabel)
+		else "Continuing routine"
 
-	-- Assemble full human-readable diagnostic report
+	local speechSummary = string.format(
+		"[%s] %s! Energy %d%%, Hunger %d%%, Bowel %d%%. Today: %dx meals, %dx poops, %s worked. %s.",
+		clockText,
+		currentStatusText,
+		energyPct,
+		hungerPct,
+		bowelPct,
+		citizen.dailyStats.mealCountToday,
+		citizen.dailyStats.poopCountToday,
+		TimeUtil.formatDuration(citizen.dailyStats.workMinutesToday),
+		nextStepSummary
+	)
+
 	local lines: { string } = {
 		"============================================================",
 		string.format("CITIZEN DIAGNOSTIC REPORT — DAY %d @ %s", sim.day, clockText),
@@ -443,6 +517,15 @@ function Diagnostics.buildReport(
 	table.insert(
 		lines,
 		string.format(
+			"Hunger     : %d/100 (Comfort: %d%%, Emergency: %d%%)",
+			hungerPct,
+			math.floor(citizen.comfortHungerThreshold + 0.5),
+			math.floor(citizen.emergencyHungerThreshold + 0.5)
+		)
+	)
+	table.insert(
+		lines,
+		string.format(
 			"Bowel Need : %d/100 (Comfort: %d%%, Emergency: %d%%)",
 			bowelPct,
 			math.floor(citizen.comfortBowelThreshold + 0.5),
@@ -453,7 +536,8 @@ function Diagnostics.buildReport(
 	table.insert(
 		lines,
 		string.format(
-			"Poops Today: %d | Stall Detours: %d | Interrupts: %d",
+			"Meals Today: %d | Poops Today: %d | Detours: %d | Interrupts: %d",
+			citizen.dailyStats.mealCountToday,
 			citizen.dailyStats.poopCountToday,
 			citizen.dailyStats.detoursToday,
 			citizen.dailyStats.interruptsToday
@@ -503,11 +587,14 @@ function Diagnostics.buildReport(
 		locationText = locationText,
 		destinationText = destinationText,
 		interruptText = citizen.interruptReason,
+		speechSummary = speechSummary,
 		energyPercent = energyPct,
 		fatiguePercent = fatiguePct,
+		hungerPercent = hungerPct,
 		bowelPercent = bowelPct,
 		workProgressText = workProgressText,
 		workCompletionPercent = workCompletionPct,
+		mealCountToday = citizen.dailyStats.mealCountToday,
 		poopCountToday = citizen.dailyStats.poopCountToday,
 		detoursToday = citizen.dailyStats.detoursToday,
 		interruptsToday = citizen.dailyStats.interruptsToday,

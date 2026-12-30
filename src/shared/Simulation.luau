@@ -11,6 +11,24 @@ local Simulation = {}
 
 local MAX_SUBSTEP_MINUTES = 0.5
 
+local MEAL_MENUS: { string } = {
+	"avocado toast & espresso",
+	"spicy miso ramen",
+	"double smashburger",
+	"breakfast burrito",
+	"club sandwich & soup",
+	"street tacos",
+	"garlic noodles",
+	"waffle platter",
+}
+
+local function pickMealDescription(sim: Types.SimulationState, citizen: Types.Citizen): string
+	local idx = (
+		(sim.day * 7 + citizen.index * 3 + citizen.dailyStats.mealCountToday) % #MEAL_MENUS
+	) + 1
+	return MEAL_MENUS[idx]
+end
+
 local function hasTrait(citizen: Types.Citizen, trait: Types.CitizenTrait): boolean
 	for _, t in citizen.traits do
 		if t == trait then
@@ -78,7 +96,6 @@ local function pushInstantNote(
 		summary = summary,
 		isInterrupt = isInterrupt,
 	}
-	-- Insert right before active open entry if one exists so timeline stays chronological
 	local activeIdx = citizen.activeLogIndex
 	if activeIdx ~= nil and activeIdx <= #citizen.todayLogs then
 		table.insert(citizen.todayLogs, activeIdx, entry)
@@ -225,7 +242,6 @@ local function chooseBestToilet(
 					occupiedLocal = st
 				end
 			else
-				-- Slight preference for toilet in the same building so citizens use their own bathroom first
 				local sameBldgBonus = if currentBldgId ~= nil
 						and st.buildingId == currentBldgId
 					then -18
@@ -234,6 +250,69 @@ local function chooseBestToilet(
 				if score < bestFreeScore then
 					bestFreeScore = score
 					bestFree = st
+				end
+			end
+		end
+	end
+
+	if bestFree ~= nil then
+		return bestFree, occupiedLocal
+	end
+	return fallbackClosest, occupiedLocal
+end
+
+local function chooseBestDiningSpot(
+	sim: Types.SimulationState,
+	citizen: Types.Citizen
+): (Types.Station?, Types.Station?)
+	local city = sim.city
+	ensureCurrentNodeValid(city, citizen)
+	local currentBldgId = currentBuildingIdOfCitizen(city, citizen)
+
+	local bestFree: Types.Station? = nil
+	local bestFreeScore = math.huge
+	local occupiedLocal: Types.Station? = nil
+	local fallbackClosest: Types.Station? = nil
+	local fallbackClosestDist = math.huge
+
+	for _, st in city.stations do
+		if st.kind == "Dining" then
+			local bldg = city.buildingsById[st.buildingId]
+			-- Citizens don't walk into strangers' private apartments to eat—only their own home, their own workplace, Cafes, or Public Plaza tables!
+			local isAllowed = (st.buildingId == citizen.homeBuildingId)
+				or (st.buildingId == citizen.workBuildingId)
+				or (
+					bldg ~= nil
+					and (
+						bldg.kind == "Cafe"
+						or bldg.kind == "PublicRestroom"
+						or bldg.kind == "Plaza"
+					)
+				)
+
+			if isAllowed then
+				local _, dist = Navigation.findPath(city.navNodes, citizen.currentNodeId, st.nodeId)
+				if dist < fallbackClosestDist then
+					fallbackClosestDist = dist
+					fallbackClosest = st
+				end
+
+				local isFree = (st.occupantId == nil or st.occupantId == citizen.id)
+				if not isFree then
+					if currentBldgId ~= nil and st.buildingId == currentBldgId then
+						occupiedLocal = st
+					end
+				else
+					local sameBldgBonus = if currentBldgId ~= nil
+							and st.buildingId == currentBldgId
+						then -22
+						else 0
+					local cafeBonus = if bldg ~= nil and bldg.kind == "Cafe" then -14 else 0
+					local score = dist + sameBldgBonus + cafeBonus
+					if score < bestFreeScore then
+						bestFreeScore = score
+						bestFree = st
+					end
 				end
 			end
 		end
@@ -300,6 +379,66 @@ local function beginSeekingToilet(
 		citizen,
 		if isInterrupt then "Interrupt" else "Toilet",
 		string.format("%s%s -> heading to %s", prefix, reason, chosenToilet.label),
+		isInterrupt,
+		true
+	)
+end
+
+local function beginSeekingFood(
+	sim: Types.SimulationState,
+	citizen: Types.Citizen,
+	isInterrupt: boolean,
+	reason: string,
+	resumeAfter: Types.ActivityKind
+)
+	local city = sim.city
+	local chosenTable, occupiedLocal = chooseBestDiningSpot(sim, citizen)
+	if chosenTable == nil then
+		return
+	end
+
+	if occupiedLocal ~= nil and occupiedLocal.id ~= chosenTable.id then
+		local occupantName = "another diner"
+		if occupiedLocal.occupantId ~= nil then
+			local occ = sim.citizensById[occupiedLocal.occupantId]
+			if occ ~= nil then
+				occupantName = occ.displayName
+			end
+		end
+		citizen.dailyStats.detoursToday += 1
+		pushInstantNote(
+			sim,
+			citizen,
+			"Detour",
+			string.format(
+				"%s taken by %s -> walking to %s",
+				occupiedLocal.label,
+				occupantName,
+				chosenTable.label
+			),
+			false
+		)
+	end
+
+	if isInterrupt then
+		citizen.dailyStats.interruptsToday += 1
+		citizen.interruptReason = reason
+	else
+		citizen.interruptReason = nil
+	end
+
+	releaseStation(city, citizen)
+	citizen.resumeActivity = resumeAfter
+	citizen.activity = "SeekingFood"
+	citizen.waitRetryMinutes = 0
+	setRouteToStation(city, citizen, chosenTable)
+
+	local prefix = if isInterrupt then "INTERRUPT: " else ""
+	pushLog(
+		sim,
+		citizen,
+		if isInterrupt then "Interrupt" else "Food",
+		string.format("%s%s -> heading to %s", prefix, reason, chosenTable.label),
 		isInterrupt,
 		true
 	)
@@ -407,7 +546,11 @@ local function beginRelaxingAtHome(sim: Types.SimulationState, citizen: Types.Ci
 	)
 end
 
-local function routeAfterToilet(sim: Types.SimulationState, citizen: Types.Citizen)
+local function routeToScheduleDefault(
+	sim: Types.SimulationState,
+	citizen: Types.Citizen,
+	reasonTag: string?
+)
 	local city = sim.city
 	local now = sim.minuteOfDay
 	local currentBldgId = currentBuildingIdOfCitizen(city, citizen)
@@ -416,7 +559,7 @@ local function routeAfterToilet(sim: Types.SimulationState, citizen: Types.Citiz
 		if currentBldgId == citizen.workBuildingId then
 			beginWorkingAtDesk(sim, citizen)
 		else
-			beginCommuteToWork(sim, citizen, "after bathroom stop")
+			beginCommuteToWork(sim, citizen, reasonTag)
 		end
 	elseif isInSleepWindow(citizen, now) or citizen.needs.fatigue >= 93 then
 		if currentBldgId == citizen.homeBuildingId then
@@ -453,9 +596,10 @@ local function handleMidnightRollover(sim: Types.SimulationState)
 			then table.concat(citizen.dailyStats.milestonesOrder, " -> ")
 			else "None"
 		citizen.yesterdaySummary = string.format(
-			"Day %d: Worked %s, Pooped %dx, Order: [%s]",
+			"Day %d: Worked %s, Ate %dx, Pooped %dx, Order: [%s]",
 			sim.day - 1,
 			TimeUtil.formatDuration(citizen.dailyStats.workMinutesToday),
+			citizen.dailyStats.mealCountToday,
 			citizen.dailyStats.poopCountToday,
 			orderStr
 		)
@@ -467,6 +611,7 @@ local function handleMidnightRollover(sim: Types.SimulationState)
 				citizen.shiftStartMinute,
 				citizen.shiftEndMinute
 			),
+			mealCountToday = 0,
 			poopCountToday = 0,
 			cameHomeCount = 0,
 			sleepMinutesToday = 0,
@@ -478,10 +623,11 @@ local function handleMidnightRollover(sim: Types.SimulationState)
 		citizen.activeLogIndex = nil
 		rollDailyOversleep(sim, citizen)
 
-		-- Re-open ongoing activity log at 00:00 of new day
 		local cat: Types.LogCategory = if citizen.activity == "Sleeping"
 			then "Sleep"
 			elseif citizen.activity == "Working" then "Work"
+			elseif citizen.activity == "Eating" then "Eat"
+			elseif citizen.activity == "SeekingFood" then "Food"
 			elseif citizen.activity == "Pooping" then "Poop"
 			elseif citizen.activity == "SeekingToilet" then "Toilet"
 			elseif
@@ -500,6 +646,8 @@ local function handleMidnightRollover(sim: Types.SimulationState)
 			recordMilestone(citizen, "Sleep")
 		elseif citizen.activity == "Working" then
 			recordMilestone(citizen, "Work")
+		elseif citizen.activity == "Eating" then
+			recordMilestone(citizen, "Eat")
 		elseif citizen.activity == "Pooping" then
 			recordMilestone(citizen, "Poop")
 		end
@@ -510,30 +658,43 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 	local city = sim.city
 	local now = sim.minuteOfDay
 
-	-- 1. Update biological needs
+	-- 1. Update biological needs (fatigue, hunger, bowel)
 	if citizen.activity == "Sleeping" then
 		citizen.needs.fatigue =
 			math.max(0, citizen.needs.fatigue - citizen.sleepRecoveryPerMinute * dt)
-		local sleepBowelMult = if hasTrait(citizen, "NightSnacker") then 0.95 else 0.52
+		local nightMult = if hasTrait(citizen, "NightSnacker") then 0.88 else 0.45
+		citizen.needs.hunger =
+			math.min(100, citizen.needs.hunger + citizen.hungerRatePerMinute * nightMult * dt)
 		citizen.needs.bowel =
-			math.min(100, citizen.needs.bowel + citizen.bowelRatePerMinute * sleepBowelMult * dt)
+			math.min(100, citizen.needs.bowel + citizen.bowelRatePerMinute * nightMult * dt)
 		citizen.dailyStats.sleepMinutesToday += dt
+	elseif citizen.activity == "Eating" then
+		citizen.needs.fatigue = math.max(0, citizen.needs.fatigue - 0.25 * dt)
+		local hungerDrain = 100 / math.max(5, citizen.mealDurationMinutes)
+		citizen.needs.hunger = math.max(0, citizen.needs.hunger - hungerDrain * dt)
+		citizen.needs.bowel =
+			math.min(100, citizen.needs.bowel + citizen.bowelRatePerMinute * 0.8 * dt)
 	elseif citizen.activity == "Pooping" then
 		citizen.needs.fatigue =
 			math.min(100, citizen.needs.fatigue + citizen.fatigueRatePerMinute * 0.5 * dt)
-		local drainPerMin = 100 / math.max(4, citizen.poopDurationMinutes)
-		citizen.needs.bowel = math.max(0, citizen.needs.bowel - drainPerMin * dt)
+		citizen.needs.hunger =
+			math.min(100, citizen.needs.hunger + citizen.hungerRatePerMinute * 0.6 * dt)
+		local bowelDrain = 100 / math.max(4, citizen.poopDurationMinutes)
+		citizen.needs.bowel = math.max(0, citizen.needs.bowel - bowelDrain * dt)
 	else
 		citizen.needs.fatigue =
 			math.min(100, citizen.needs.fatigue + citizen.fatigueRatePerMinute * dt)
+		citizen.needs.hunger =
+			math.min(100, citizen.needs.hunger + citizen.hungerRatePerMinute * dt)
 		citizen.needs.bowel = math.min(100, citizen.needs.bowel + citizen.bowelRatePerMinute * dt)
 	end
 
-	-- 2. Emergency bowel interrupt check (can preempt ANY non-bathroom state!)
+	-- 2A. Emergency bowel interrupt (highest priority: preempts anything except active toilet use or mid-bite meal)
 	if
 		citizen.needs.bowel >= citizen.emergencyBowelThreshold
 		and citizen.activity ~= "SeekingToilet"
 		and citizen.activity ~= "Pooping"
+		and citizen.activity ~= "Eating"
 	then
 		local resumeTarget: Types.ActivityKind = if citizen.activity == "WakingUp"
 			then "RelaxingAtHome"
@@ -544,6 +705,26 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 			citizen.activity
 		)
 		beginSeekingToilet(sim, citizen, true, reason, resumeTarget)
+		return
+	end
+
+	-- 2B. Emergency hunger/starving interrupt (preempts sleep, work, commuting, or lounging, never mid-bathroom!)
+	if
+		citizen.needs.hunger >= citizen.emergencyHungerThreshold
+		and citizen.activity ~= "SeekingFood"
+		and citizen.activity ~= "Eating"
+		and citizen.activity ~= "SeekingToilet"
+		and citizen.activity ~= "Pooping"
+	then
+		local resumeTarget: Types.ActivityKind = if citizen.activity == "WakingUp"
+			then "RelaxingAtHome"
+			else citizen.activity
+		local reason = string.format(
+			"Starving (%d%% hunger) interrupted %s",
+			math.floor(citizen.needs.hunger + 0.5),
+			citizen.activity
+		)
+		beginSeekingFood(sim, citizen, true, reason, resumeTarget)
 		return
 	end
 
@@ -567,7 +748,7 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 				)
 				else ""
 			local coffeeText = if hasTrait(citizen, "MorningCoffee")
-				then " + downed morning coffee"
+				then " + brewed morning coffee"
 				else ""
 			pushLog(sim, citizen, "WakeUp", "Woke up" .. lateText .. coffeeText, false, true)
 		end
@@ -577,6 +758,19 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 			local inWork = isInWorkWindow(citizen, now)
 			local runningLateForShift = inWork and citizen.oversleepMinutes >= 20
 			if runningLateForShift and citizen.needs.bowel < citizen.emergencyBowelThreshold then
+				if citizen.needs.hunger >= citizen.comfortHungerThreshold * 0.85 then
+					citizen.skippedBreakfastDay = sim.day
+					pushInstantNote(
+						sim,
+						citizen,
+						"WakeUp",
+						string.format(
+							"Overslept! Skipped breakfast (%d%% hunger) to rush to work",
+							math.floor(citizen.needs.hunger + 0.5)
+						),
+						false
+					)
+				end
 				if citizen.needs.bowel >= citizen.comfortBowelThreshold * 0.85 then
 					citizen.skippedMorningToiletDay = sim.day
 					pushInstantNote(
@@ -591,7 +785,10 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 					)
 				end
 				beginCommuteToWork(sim, citizen, "rushing after oversleeping")
-			elseif citizen.needs.bowel >= citizen.comfortBowelThreshold then
+			elseif
+				citizen.needs.bowel >= citizen.comfortBowelThreshold
+				and citizen.needs.bowel >= citizen.needs.hunger
+			then
 				local nextAct: Types.ActivityKind = if inWork
 					then "CommutingToWork"
 					else "RelaxingAtHome"
@@ -600,8 +797,22 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 					citizen,
 					false,
 					string.format(
-						"Morning routine bathroom visit (%d%%)",
+						"Morning bathroom routine (%d%%)",
 						math.floor(citizen.needs.bowel + 0.5)
+					),
+					nextAct
+				)
+			elseif citizen.needs.hunger >= citizen.comfortHungerThreshold then
+				local nextAct: Types.ActivityKind = if inWork
+					then "CommutingToWork"
+					else "RelaxingAtHome"
+				beginSeekingFood(
+					sim,
+					citizen,
+					false,
+					string.format(
+						"Morning breakfast (%d%% hunger)",
+						math.floor(citizen.needs.hunger + 0.5)
 					),
 					nextAct
 				)
@@ -637,9 +848,43 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 					),
 					"CommutingHome"
 				)
+			elseif citizen.needs.hunger >= citizen.comfortHungerThreshold + 10 then
+				beginSeekingFood(
+					sim,
+					citizen,
+					false,
+					string.format(
+						"Post-shift meal stop (%d%% hunger)",
+						math.floor(citizen.needs.hunger + 0.5)
+					),
+					"CommutingHome"
+				)
 			else
 				beginCommuteHome(sim, citizen, isInSleepWindow(citizen, now))
 			end
+			return
+		end
+
+		-- Mid-shift lunch break when hungry!
+		if
+			citizen.proactiveMealDoneShiftDay ~= sim.day
+			and citizen.needs.hunger >= citizen.comfortHungerThreshold + 8
+			and (
+				not hasTrait(citizen, "Workaholic")
+				or citizen.needs.hunger >= citizen.comfortHungerThreshold + 18
+			)
+		then
+			citizen.proactiveMealDoneShiftDay = sim.day
+			beginSeekingFood(
+				sim,
+				citizen,
+				false,
+				string.format(
+					"Mid-shift lunch break (%d%% hunger)",
+					math.floor(citizen.needs.hunger + 0.5)
+				),
+				"Working"
+			)
 			return
 		end
 
@@ -660,6 +905,94 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 				),
 				"Working"
 			)
+		end
+	elseif citizen.activity == "SeekingFood" then
+		if citizen.waitRetryMinutes > 0 then
+			citizen.waitRetryMinutes -= dt
+			if citizen.waitRetryMinutes <= 0 then
+				local chosen, _ = chooseBestDiningSpot(sim, citizen)
+				if chosen ~= nil then
+					setRouteToStation(city, citizen, chosen)
+				end
+			end
+			return
+		end
+
+		local arrived = advanceMovement(city, citizen, dt)
+		if arrived then
+			local targetId = citizen.targetStationId
+			local tableSpot = if targetId ~= nil then city.stationsById[targetId] else nil
+			if
+				tableSpot ~= nil
+				and (tableSpot.occupantId == nil or tableSpot.occupantId == citizen.id)
+			then
+				occupyStation(city, citizen, tableSpot)
+				citizen.activity = "Eating"
+				citizen.actionRemainingMinutes = citizen.mealDurationMinutes
+				citizen.dailyStats.mealCountToday += 1
+				recordMilestone(citizen, "Eat")
+				local dish = pickMealDescription(sim, citizen)
+				pushLog(
+					sim,
+					citizen,
+					"Eat",
+					string.format("Eating %s at %s", dish, tableSpot.label),
+					citizen.interruptReason ~= nil,
+					true
+				)
+			else
+				local altTable, _ = chooseBestDiningSpot(sim, citizen)
+				if
+					altTable ~= nil
+					and (altTable.occupantId == nil or altTable.occupantId == citizen.id)
+					and (tableSpot == nil or altTable.id ~= tableSpot.id)
+				then
+					citizen.dailyStats.detoursToday += 1
+					pushInstantNote(
+						sim,
+						citizen,
+						"Detour",
+						string.format(
+							"Seat %s taken on arrival -> rerouting to %s",
+							if tableSpot ~= nil then tableSpot.label else "table",
+							altTable.label
+						),
+						false
+					)
+					setRouteToStation(city, citizen, altTable)
+				else
+					citizen.waitRetryMinutes = 2.0
+				end
+			end
+		end
+	elseif citizen.activity == "Eating" then
+		citizen.actionRemainingMinutes -= dt
+		if citizen.actionRemainingMinutes <= 0 then
+			citizen.needs.hunger = 0
+			-- Digestion boosts bowel need!
+			citizen.needs.bowel = math.min(100, citizen.needs.bowel + citizen.mealBowelBoost)
+			releaseStation(city, citizen)
+			citizen.interruptReason = nil
+			citizen.resumeActivity = nil
+
+			if citizen.needs.bowel >= citizen.comfortBowelThreshold + 6 then
+				local fallbackAct: Types.ActivityKind = if isInWorkWindow(citizen, now)
+					then "CommutingToWork"
+					elseif isInSleepWindow(citizen, now) then "Sleeping"
+					else "RelaxingAtHome"
+				beginSeekingToilet(
+					sim,
+					citizen,
+					false,
+					string.format(
+						"Post-meal digestion hit %d%% bowel",
+						math.floor(citizen.needs.bowel + 0.5)
+					),
+					fallbackAct
+				)
+			else
+				routeToScheduleDefault(sim, citizen, "after meal")
+			end
 		end
 	elseif citizen.activity == "SeekingToilet" then
 		if citizen.waitRetryMinutes > 0 then
@@ -692,7 +1025,6 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 					true
 				)
 			else
-				-- Stall became occupied while walking! Reroute to another free toilet or wait briefly
 				local altToilet, _ = chooseBestToilet(sim, citizen)
 				if
 					altToilet ~= nil
@@ -724,7 +1056,27 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 			releaseStation(city, citizen)
 			citizen.interruptReason = nil
 			citizen.resumeActivity = nil
-			routeAfterToilet(sim, citizen)
+
+			if
+				citizen.needs.hunger >= citizen.comfortHungerThreshold + 6
+				and not isInSleepWindow(citizen, now)
+			then
+				local fallbackAct: Types.ActivityKind = if isInWorkWindow(citizen, now)
+					then "CommutingToWork"
+					else "RelaxingAtHome"
+				beginSeekingFood(
+					sim,
+					citizen,
+					false,
+					string.format(
+						"Grabbing meal after restroom stop (%d%% hunger)",
+						math.floor(citizen.needs.hunger + 0.5)
+					),
+					fallbackAct
+				)
+			else
+				routeToScheduleDefault(sim, citizen, "after bathroom stop")
+			end
 		end
 	elseif citizen.activity == "CommutingHome" then
 		local arrived = advanceMovement(city, citizen, dt)
@@ -748,6 +1100,20 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 					),
 					afterAct
 				)
+			elseif citizen.needs.hunger >= citizen.comfortHungerThreshold and not exhausted then
+				local afterAct: Types.ActivityKind = if sleepTime
+					then "Sleeping"
+					else "RelaxingAtHome"
+				beginSeekingFood(
+					sim,
+					citizen,
+					false,
+					string.format(
+						"Got home & making dinner (%d%% hunger)",
+						math.floor(citizen.needs.hunger + 0.5)
+					),
+					afterAct
+				)
 			elseif sleepTime or exhausted then
 				beginSleeping(sim, citizen)
 			else
@@ -764,6 +1130,17 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 					string.format(
 						"Pre-commute bathroom stop (%d%%)",
 						math.floor(citizen.needs.bowel + 0.5)
+					),
+					"CommutingToWork"
+				)
+			elseif citizen.needs.hunger >= citizen.comfortHungerThreshold then
+				beginSeekingFood(
+					sim,
+					citizen,
+					false,
+					string.format(
+						"Quick meal before work (%d%% hunger)",
+						math.floor(citizen.needs.hunger + 0.5)
 					),
 					"CommutingToWork"
 				)
@@ -785,9 +1162,34 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 					),
 					"Sleeping"
 				)
+			elseif
+				citizen.needs.hunger >= citizen.comfortHungerThreshold + 8
+				and citizen.needs.fatigue < 88
+			then
+				beginSeekingFood(
+					sim,
+					citizen,
+					false,
+					string.format(
+						"Late supper before bed (%d%% hunger)",
+						math.floor(citizen.needs.hunger + 0.5)
+					),
+					"Sleeping"
+				)
 			else
 				beginSleeping(sim, citizen)
 			end
+		elseif citizen.needs.hunger >= citizen.comfortHungerThreshold then
+			beginSeekingFood(
+				sim,
+				citizen,
+				false,
+				string.format(
+					"Eating meal at home (%d%% hunger)",
+					math.floor(citizen.needs.hunger + 0.5)
+				),
+				"RelaxingAtHome"
+			)
 		elseif citizen.needs.bowel >= citizen.comfortBowelThreshold + 6 then
 			beginSeekingToilet(
 				sim,
@@ -893,6 +1295,25 @@ function Simulation.applyFriends(
 	return updated
 end
 
+function Simulation.triggerMealRush(sim: Types.SimulationState, boostAmount: number?)
+	local amount = if boostAmount ~= nil then boostAmount else 36
+	for _, citizen in sim.citizens do
+		if citizen.activity ~= "Eating" then
+			citizen.needs.hunger = math.min(96, citizen.needs.hunger + amount)
+			pushInstantNote(
+				sim,
+				citizen,
+				"Food",
+				string.format(
+					"Fresh bakery aroma swept the city (+%d%% hunger)",
+					math.floor(amount)
+				),
+				false
+			)
+		end
+	end
+end
+
 function Simulation.triggerCoffeeRush(sim: Types.SimulationState, boostAmount: number?)
 	local amount = if boostAmount ~= nil then boostAmount else 32
 	for _, citizen in sim.citizens do
@@ -924,6 +1345,7 @@ function Simulation.captureRenderSnapshots(
 			activity = c.activity,
 			position = { x = c.position.x, y = c.position.y, z = c.position.z },
 			facingYawDeg = c.facingYawDeg,
+			hunger = c.needs.hunger,
 			bowel = c.needs.bowel,
 			fatigue = c.needs.fatigue,
 			isInterrupted = c.interruptReason ~= nil,

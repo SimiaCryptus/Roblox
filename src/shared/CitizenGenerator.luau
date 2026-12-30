@@ -22,7 +22,7 @@ local FIRST_NAMES: { string } = {
 	"Drew",
 	"Skyler",
 	"Frankie",
-	"logan",
+	"Logan",
 	"Milo",
 	"Nora",
 	"Toby",
@@ -39,7 +39,7 @@ local FIRST_NAMES: { string } = {
 
 local LAST_NAMES: { string } = {
 	"Mercer",
-	"vance",
+	"Vance",
 	"Kim",
 	"Patel",
 	"Okafor",
@@ -60,9 +60,8 @@ local LAST_NAMES: { string } = {
 	"Cho",
 }
 
-local JOB_TITLES: { string } = {
+local OFFICE_JOB_TITLES: { string } = {
 	"Spreadsheet Wrangler",
-	"Latte Calibrator",
 	"Packet Dispatcher",
 	"Senior Widget Inspector",
 	"Print Queue Marshal",
@@ -71,6 +70,13 @@ local JOB_TITLES: { string } = {
 	"Clipboard Auditor",
 	"Supply Clerk",
 	"Systems Gremlin",
+}
+
+local CAFE_JOB_TITLES: { string } = {
+	"Head Barista",
+	"Noodle Architect",
+	"Short-Order Alchemist",
+	"Pastry Engineer",
 }
 
 local SKIN_TONES: { Types.Rgb } = {
@@ -182,7 +188,6 @@ function CitizenGenerator.generate(
 ): { Types.Citizen }
 	local rng = Rng.new(seed + 7919)
 
-	-- Collect available residential (Bed, Lounge) pairs and workplace Workstations
 	type HomeSlot = {
 		buildingId: string,
 		bedStationId: string,
@@ -190,6 +195,7 @@ function CitizenGenerator.generate(
 	}
 	type WorkSlot = {
 		buildingId: string,
+		buildingKind: Types.BuildingKind,
 		workStationId: string,
 	}
 
@@ -218,12 +224,13 @@ function CitizenGenerator.generate(
 					loungeStationId = lounges[i],
 				})
 			end
-		elseif bldg.kind == "Workplace" then
+		elseif bldg.kind == "Workplace" or bldg.kind == "Cafe" then
 			for _, stId in bldg.stationIds do
 				local st = city.stationsById[stId]
 				if st ~= nil and st.kind == "Workstation" then
 					table.insert(workSlots, {
 						buildingId = bldg.id,
+						buildingKind = bldg.kind,
 						workStationId = st.id,
 					})
 				end
@@ -249,7 +256,6 @@ function CitizenGenerator.generate(
 
 	for i = 1, count do
 		local homeSlot = homeSlots[i]
-		-- Prefer a workplace on a different block from home for genuine street commuting
 		local homeBldg = city.buildingsById[homeSlot.buildingId]
 		local chosenWorkIdx = 1
 		for wIdx, candidate in workSlots do
@@ -294,7 +300,6 @@ function CitizenGenerator.generate(
 			usedNames[displayName] = true
 		end
 
-		-- Weighted shift archetype selection (mostly daytime shifts + swing/night coverage)
 		local shiftPickIndex = if i % 6 == 0
 			then 5 -- NightOwl
 			elseif i % 5 == 0 then 4 -- SwingShift
@@ -314,21 +319,33 @@ function CitizenGenerator.generate(
 			oversleep = rng:nextInt(0, 15)
 		end
 
-		local bowelRate = rng:nextRange(0.075, 0.105)
-		local wakeSpike = rng:nextRange(8, 16)
-		local comfortThreshold = rng:nextRange(52, 64)
-		local emergencyThreshold = rng:nextRange(84, 91)
+		local hungerRate = rng:nextRange(0.13, 0.17)
+		local comfortHunger = rng:nextRange(52, 62)
+		local emergencyHunger = rng:nextRange(86, 92)
+		local mealDuration = rng:nextInt(12, 18)
+		local mealBowelBoost = rng:nextRange(15, 24)
+
+		if hasTrait(traits, "NightSnacker") then
+			hungerRate *= 1.15
+		end
+
+		local bowelRate = rng:nextRange(0.068, 0.095)
+		local wakeSpike = rng:nextRange(8, 15)
+		local comfortThreshold = rng:nextRange(54, 65)
+		local emergencyThreshold = rng:nextRange(85, 91)
 
 		if hasTrait(traits, "MorningCoffee") then
-			wakeSpike += 24
+			wakeSpike += 22
+			mealBowelBoost += 6
 		end
 		if hasTrait(traits, "IronStomach") then
 			bowelRate *= 0.68
-			comfortThreshold = math.min(74, comfortThreshold + 12)
+			mealBowelBoost *= 0.72
+			comfortThreshold = math.min(75, comfortThreshold + 11)
 		end
 		if hasTrait(traits, "FrequentFlyer") then
-			bowelRate *= 1.38
-			comfortThreshold = math.max(42, comfortThreshold - 10)
+			bowelRate *= 1.35
+			comfortThreshold = math.max(43, comfortThreshold - 10)
 		end
 
 		local commuteLead = if hasTrait(traits, "Punctual") then 38 else 26
@@ -344,8 +361,10 @@ function CitizenGenerator.generate(
 		}
 
 		local citizenId = string.format("NPC_%02d", i)
+		local jobTitle = if workSlot.buildingKind == "Cafe"
+			then rng:pick(CAFE_JOB_TITLES)
+			else rng:pick(OFFICE_JOB_TITLES)
 
-		-- Place citizen consistently for the simulation's starting time of day
 		local isSleepingAtStart =
 			TimeUtil.isMinuteInWindow(startMinuteOfDay, plannedSleep, effectiveWake)
 		local isWorkWindowAtStart = TimeUtil.isMinuteInWindow(
@@ -357,6 +376,7 @@ function CitizenGenerator.generate(
 		local initialActivity: Types.ActivityKind
 		local initialStation: Types.Station
 		local initialFatigue: number
+		local initialHunger: number
 		local initialBowel: number
 		local hasWoken = false
 
@@ -364,19 +384,22 @@ function CitizenGenerator.generate(
 			initialActivity = "Sleeping"
 			initialStation = city.stationsById[homeSlot.bedStationId]
 			initialFatigue = rng:nextRange(18, 48)
-			initialBowel = rng:nextRange(24, 62)
+			initialHunger = rng:nextRange(32, 62)
+			initialBowel = rng:nextRange(20, 56)
 			hasWoken = false
 		elseif isWorkWindowAtStart then
 			initialActivity = "Working"
 			initialStation = city.stationsById[workSlot.workStationId]
 			initialFatigue = rng:nextRange(20, 45)
-			initialBowel = rng:nextRange(30, 72)
+			initialHunger = rng:nextRange(25, 64)
+			initialBowel = rng:nextRange(28, 68)
 			hasWoken = true
 		else
 			initialActivity = "RelaxingAtHome"
 			initialStation = city.stationsById[homeSlot.loungeStationId]
 			initialFatigue = rng:nextRange(15, 40)
-			initialBowel = rng:nextRange(25, 68)
+			initialHunger = rng:nextRange(35, 68)
+			initialBowel = rng:nextRange(24, 62)
 			hasWoken = true
 		end
 
@@ -402,7 +425,7 @@ function CitizenGenerator.generate(
 			origin = origin,
 			friendUserId = friendUserId,
 			friendUsername = friendUsername,
-			jobTitle = rng:pick(JOB_TITLES),
+			jobTitle = jobTitle,
 			shiftArchetype = shiftSpec.archetype,
 			shiftStartMinute = shiftSpec.shiftStart,
 			shiftEndMinute = shiftSpec.shiftEnd,
@@ -420,14 +443,20 @@ function CitizenGenerator.generate(
 			workBuildingId = workSlot.buildingId,
 			workStationId = workSlot.workStationId,
 
+			hungerRatePerMinute = hungerRate,
+			comfortHungerThreshold = comfortHunger,
+			emergencyHungerThreshold = emergencyHunger,
+			mealDurationMinutes = mealDuration,
+			mealBowelBoost = mealBowelBoost,
+
 			bowelRatePerMinute = bowelRate,
 			wakeBowelSpike = wakeSpike,
 			comfortBowelThreshold = comfortThreshold,
 			emergencyBowelThreshold = emergencyThreshold,
 			fatigueRatePerMinute = rng:nextRange(0.052, 0.068),
 			sleepRecoveryPerMinute = rng:nextRange(0.19, 0.24),
-			walkSpeedStudsPerSimMinute = rng:nextRange(17.5, 22.0),
-			poopDurationMinutes = rng:nextInt(7, 14),
+			walkSpeedStudsPerSimMinute = rng:nextRange(18.0, 22.5),
+			poopDurationMinutes = rng:nextInt(7, 13),
 
 			activity = initialActivity,
 			resumeActivity = nil,
@@ -449,15 +478,19 @@ function CitizenGenerator.generate(
 
 			needs = {
 				fatigue = initialFatigue,
+				hunger = initialHunger,
 				bowel = initialBowel,
 			},
 			hasWokenThisCycle = hasWoken,
+			skippedBreakfastDay = nil,
 			skippedMorningToiletDay = nil,
+			proactiveMealDoneShiftDay = nil,
 			proactivePoopDoneShiftDay = nil,
 			dailyStats = {
 				wokeUpCount = if hasWoken then 1 else 0,
 				workMinutesToday = 0,
 				shiftTargetMinutes = shiftDuration,
+				mealCountToday = 0,
 				poopCountToday = 0,
 				cameHomeCount = 0,
 				sleepMinutesToday = 0,

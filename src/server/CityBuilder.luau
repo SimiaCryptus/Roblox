@@ -1,9 +1,9 @@
 --!strict
 
 local Lighting = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Types = require(ReplicatedStorage.Shared.Types)
 
 local CityBuilder = {}
@@ -33,6 +33,7 @@ local function makePart(props: {
 	color: Color3,
 	material: Enum.Material?,
 	transparency: number?,
+	shape: Enum.PartType?,
 	canCollide: boolean?,
 	parent: Instance,
 }): Part
@@ -41,6 +42,9 @@ local function makePart(props: {
 	part.Anchored = true
 	part.TopSurface = Enum.SurfaceType.Smooth
 	part.BottomSurface = Enum.SurfaceType.Smooth
+	if props.shape ~= nil then
+		part.Shape = props.shape
+	end
 	part.Size = props.size
 	part.CFrame = props.cframe
 	part.Color = props.color
@@ -118,7 +122,7 @@ local function buildStreetLamp(parent: Instance, pos: Vector3): PointLight
 	makePart({
 		name = "Pole",
 		size = Vector3.new(0.7, 13, 0.7),
-		cframe = CFrame.new(pos.X, 6.5, pos.Z),
+		cframe = CFrame.new(pos.X, 6.8, pos.Z),
 		color = Color3.fromRGB(58, 64, 72),
 		material = Enum.Material.Metal,
 		parent = lampModel,
@@ -127,7 +131,7 @@ local function buildStreetLamp(parent: Instance, pos: Vector3): PointLight
 	local bulb = makePart({
 		name = "Bulb",
 		size = Vector3.new(1.8, 1.2, 1.8),
-		cframe = CFrame.new(pos.X, 13.4, pos.Z),
+		cframe = CFrame.new(pos.X, 13.9, pos.Z),
 		color = Color3.fromRGB(255, 232, 172),
 		material = Enum.Material.Neon,
 		canCollide = false,
@@ -153,11 +157,11 @@ local function buildStationProps(
 	model.Name = station.kind .. "_" .. station.id
 	model.Parent = parent
 
-	local baseCf = CFrame.new(station.position.x, 0.35, station.position.z)
+	-- Sit cleanly at Y = 0.4 (top of building floor slab) so props don't Z-fight with floors
+	local baseCf = CFrame.new(station.position.x, 0.4, station.position.z)
 		* CFrame.Angles(0, math.rad(station.facingYawDeg), 0)
 
 	if station.kind == "Bed" then
-		-- Wooden frame, colored mattress, white pillow
 		makePart({
 			name = "BedFrame",
 			size = Vector3.new(4.6, 1.1, 7.2),
@@ -169,8 +173,8 @@ local function buildStationProps(
 		})
 		makePart({
 			name = "Headboard",
-			size = Vector3.new(4.6, 2.8, 0.6),
-			cframe = baseCf * CFrame.new(0, 1.4, 3.3),
+			size = Vector3.new(4.6, 1.8, 0.6),
+			cframe = baseCf * CFrame.new(0, 2.0, 3.3),
 			color = Color3.fromRGB(96, 66, 42),
 			material = Enum.Material.Wood,
 			canCollide = false,
@@ -178,8 +182,8 @@ local function buildStationProps(
 		})
 		makePart({
 			name = "Mattress",
-			size = Vector3.new(4.2, 0.6, 6.4),
-			cframe = baseCf * CFrame.new(0, 1.3, -0.2),
+			size = Vector3.new(4.2, 0.6, 6.3),
+			cframe = baseCf * CFrame.new(0, 1.4, -0.3),
 			color = accentColor:Lerp(Color3.fromRGB(235, 238, 245), 0.35),
 			material = Enum.Material.Fabric,
 			canCollide = false,
@@ -188,14 +192,13 @@ local function buildStationProps(
 		makePart({
 			name = "Pillow",
 			size = Vector3.new(3.0, 0.45, 1.5),
-			cframe = baseCf * CFrame.new(0, 1.75, 2.1),
+			cframe = baseCf * CFrame.new(0, 1.93, 2.0),
 			color = Color3.fromRGB(246, 246, 250),
 			material = Enum.Material.Fabric,
 			canCollide = false,
 			parent = model,
 		})
 	elseif station.kind == "Workstation" then
-		-- Office desk, chair, glowing computer monitor
 		makePart({
 			name = "DeskTop",
 			size = Vector3.new(5.2, 0.4, 2.6),
@@ -207,8 +210,8 @@ local function buildStationProps(
 		})
 		makePart({
 			name = "DeskLegL",
-			size = Vector3.new(0.4, 2.4, 2.4),
-			cframe = baseCf * CFrame.new(-2.3, 1.2, -1.6),
+			size = Vector3.new(0.4, 2.2, 2.4),
+			cframe = baseCf * CFrame.new(-2.3, 1.1, -1.6),
 			color = Color3.fromRGB(72, 76, 84),
 			material = Enum.Material.Metal,
 			canCollide = false,
@@ -216,8 +219,8 @@ local function buildStationProps(
 		})
 		makePart({
 			name = "DeskLegR",
-			size = Vector3.new(0.4, 2.4, 2.4),
-			cframe = baseCf * CFrame.new(2.3, 1.2, -1.6),
+			size = Vector3.new(0.4, 2.2, 2.4),
+			cframe = baseCf * CFrame.new(2.3, 1.1, -1.6),
 			color = Color3.fromRGB(72, 76, 84),
 			material = Enum.Material.Metal,
 			canCollide = false,
@@ -243,15 +246,79 @@ local function buildStationProps(
 		})
 		makePart({
 			name = "ChairBack",
-			size = Vector3.new(2.2, 2.2, 0.35),
-			cframe = baseCf * CFrame.new(0, 2.6, 1.25),
+			size = Vector3.new(2.2, 2.0, 0.35),
+			cframe = baseCf * CFrame.new(0, 2.6, 1.22),
 			color = Color3.fromRGB(54, 58, 68),
 			material = Enum.Material.Fabric,
 			canCollide = false,
 			parent = model,
 		})
+	elseif station.kind == "Dining" then
+		-- Dining table, chair, plate with warm meal, and mug
+		makePart({
+			name = "TableTop",
+			size = Vector3.new(3.8, 0.35, 2.5),
+			cframe = baseCf * CFrame.new(0, 2.35, -1.45),
+			color = Color3.fromRGB(186, 142, 98),
+			material = Enum.Material.Wood,
+			canCollide = false,
+			parent = model,
+		})
+		makePart({
+			name = "TablePedestal",
+			size = Vector3.new(0.65, 2.18, 0.65),
+			cframe = baseCf * CFrame.new(0, 1.09, -1.45),
+			color = Color3.fromRGB(68, 72, 82),
+			material = Enum.Material.Metal,
+			canCollide = false,
+			parent = model,
+		})
+		makePart({
+			name = "DinnerPlate",
+			size = Vector3.new(1.3, 0.14, 1.3),
+			cframe = baseCf * CFrame.new(-0.35, 2.6, -1.25),
+			color = Color3.fromRGB(246, 248, 252),
+			material = Enum.Material.SmoothPlastic,
+			canCollide = false,
+			parent = model,
+		})
+		makePart({
+			name = "WarmFood",
+			size = Vector3.new(0.85, 0.32, 0.85),
+			cframe = baseCf * CFrame.new(-0.35, 2.83, -1.25),
+			color = Color3.fromRGB(224, 138, 62),
+			material = Enum.Material.SmoothPlastic,
+			canCollide = false,
+			parent = model,
+		})
+		makePart({
+			name = "DrinkMug",
+			size = Vector3.new(0.45, 0.55, 0.45),
+			cframe = baseCf * CFrame.new(0.85, 2.8, -1.35),
+			color = accentColor:Lerp(Color3.fromRGB(240, 240, 245), 0.25),
+			material = Enum.Material.SmoothPlastic,
+			canCollide = false,
+			parent = model,
+		})
+		makePart({
+			name = "DiningChairSeat",
+			size = Vector3.new(2.1, 0.38, 2.0),
+			cframe = baseCf * CFrame.new(0, 1.38, 0.35),
+			color = accentColor:Lerp(Color3.fromRGB(88, 68, 54), 0.35),
+			material = Enum.Material.Wood,
+			canCollide = false,
+			parent = model,
+		})
+		makePart({
+			name = "DiningChairBack",
+			size = Vector3.new(2.1, 1.9, 0.32),
+			cframe = baseCf * CFrame.new(0, 2.52, 1.19),
+			color = accentColor:Lerp(Color3.fromRGB(88, 68, 54), 0.35),
+			material = Enum.Material.Wood,
+			canCollide = false,
+			parent = model,
+		})
 	elseif station.kind == "Lounge" then
-		-- Cozy sofa / park bench
 		makePart({
 			name = "BenchSeat",
 			size = Vector3.new(4.6, 0.8, 2.4),
@@ -263,20 +330,31 @@ local function buildStationProps(
 		})
 		makePart({
 			name = "BenchBack",
-			size = Vector3.new(4.6, 1.8, 0.5),
-			cframe = baseCf * CFrame.new(0, 2.2, 1.0),
+			size = Vector3.new(4.6, 1.6, 0.5),
+			cframe = baseCf * CFrame.new(0, 2.3, 0.95),
 			color = accentColor:Lerp(Color3.fromRGB(102, 76, 56), 0.4),
 			material = Enum.Material.Fabric,
 			canCollide = false,
 			parent = model,
 		})
 	elseif station.kind == "Toilet" then
-		-- Privacy stall walls + porcelain toilet + overhead VACANT/OCCUPIED neon indicator
+		-- Non-overlapping butt-jointed stall partitions + porcelain toilet + VACANT/OCCUPIED beacon
 		local stallWallColor = Color3.fromRGB(214, 222, 228)
+		-- Back wall spans full 5.95 width at Z = +2.625 (thickness 0.35 -> Z in [2.45, 2.80])
+		makePart({
+			name = "StallWallBack",
+			size = Vector3.new(5.95, 6.2, 0.35),
+			cframe = baseCf * CFrame.new(0, 3.1, 2.625),
+			color = stallWallColor,
+			material = Enum.Material.SmoothPlastic,
+			canCollide = false,
+			parent = model,
+		})
+		-- Side walls butt strictly up to StallWallBack front face (Z in [-2.80, +2.45] -> depth 5.25, center -0.175)
 		makePart({
 			name = "StallWallL",
-			size = Vector3.new(0.35, 6.2, 5.6),
-			cframe = baseCf * CFrame.new(-2.8, 3.1, 0),
+			size = Vector3.new(0.35, 6.2, 5.25),
+			cframe = baseCf * CFrame.new(-2.8, 3.1, -0.175),
 			color = stallWallColor,
 			material = Enum.Material.SmoothPlastic,
 			canCollide = false,
@@ -284,17 +362,8 @@ local function buildStationProps(
 		})
 		makePart({
 			name = "StallWallR",
-			size = Vector3.new(0.35, 6.2, 5.6),
-			cframe = baseCf * CFrame.new(2.8, 3.1, 0),
-			color = stallWallColor,
-			material = Enum.Material.SmoothPlastic,
-			canCollide = false,
-			parent = model,
-		})
-		makePart({
-			name = "StallWallBack",
-			size = Vector3.new(5.95, 6.2, 0.35),
-			cframe = baseCf * CFrame.new(0, 3.1, 2.65),
+			size = Vector3.new(0.35, 6.2, 5.25),
+			cframe = baseCf * CFrame.new(2.8, 3.1, -0.175),
 			color = stallWallColor,
 			material = Enum.Material.SmoothPlastic,
 			canCollide = false,
@@ -302,7 +371,7 @@ local function buildStationProps(
 		})
 		makePart({
 			name = "StallDoorSaloon",
-			size = Vector3.new(4.8, 3.8, 0.25),
+			size = Vector3.new(4.6, 3.8, 0.25),
 			cframe = baseCf * CFrame.new(0, 2.7, -2.65),
 			color = Color3.fromRGB(178, 190, 200),
 			material = Enum.Material.SmoothPlastic,
@@ -311,7 +380,6 @@ local function buildStationProps(
 			parent = model,
 		})
 
-		-- Porcelain bowl & tank
 		makePart({
 			name = "ToiletBowl",
 			size = Vector3.new(1.8, 1.4, 2.2),
@@ -323,8 +391,8 @@ local function buildStationProps(
 		})
 		makePart({
 			name = "ToiletTank",
-			size = Vector3.new(2.0, 1.8, 0.9),
-			cframe = baseCf * CFrame.new(0, 2.1, 1.65),
+			size = Vector3.new(2.0, 1.6, 0.9),
+			cframe = baseCf * CFrame.new(0, 2.2, 1.65),
 			color = Color3.fromRGB(248, 250, 252),
 			material = Enum.Material.SmoothPlastic,
 			canCollide = false,
@@ -392,101 +460,55 @@ local function buildCutawayBuilding(
 
 	local floorMaterial = if bldg.kind == "Residential"
 		then Enum.Material.WoodPlanks
+		elseif bldg.kind == "Cafe" then Enum.Material.Cobblestone
 		elseif bldg.kind == "Workplace" then Enum.Material.Marble
 		else Enum.Material.Slate
 	local floorColor = if bldg.kind == "Residential"
 		then Color3.fromRGB(168, 134, 98)
+		elseif bldg.kind == "Cafe" then Color3.fromRGB(194, 156, 118)
 		elseif bldg.kind == "Workplace" then Color3.fromRGB(218, 222, 228)
 		else Color3.fromRGB(192, 204, 206)
 
-	-- Floor slab
+	-- Floor slab: inset by 0.1 studs inside wall outer boundary so floor edges never Z-fight with walls
+	local floorThickness = 0.4
 	makePart({
 		name = "Floor",
-		size = Vector3.new(w, 0.4, d),
-		cframe = CFrame.new(cx, 0.2, cz),
+		size = Vector3.new(w - 0.2, floorThickness, d - 0.2),
+		cframe = CFrame.new(cx, floorThickness * 0.5, cz),
 		color = floorColor,
 		material = floorMaterial,
 		parent = model,
 	})
 
-	-- Cutaway wall height so interiors are clearly visible from street & camera
+	-- Architectural geometry with proud corner pilasters and butt-jointed walls (ZERO coplanar planes!)
+	local wallBottom = floorThickness
 	local wallHeight = 7.4
+	local wallCenterY = wallBottom + wallHeight * 0.5
 	local wallThickness = 1.0
+	local pillarWidth = 1.6 -- Projects 0.3 studs proud of both exterior and interior 1.0-stud wall faces!
+	local pillarHalf = pillarWidth * 0.5 -- 0.8
 	local doorwayWidth = 12.0
 	local doorOnNorthEdge = (bldg.doorPosition.z < cz)
 
-	local backZ = if doorOnNorthEdge
-		then cz + d * 0.5 - wallThickness * 0.5
-		else cz - d * 0.5 + wallThickness * 0.5
-	local frontZ = if doorOnNorthEdge
-		then cz - d * 0.5 + wallThickness * 0.5
-		else cz + d * 0.5 - wallThickness * 0.5
+	local northWallZ = cz - (d * 0.5 - wallThickness * 0.5)
+	local southWallZ = cz + (d * 0.5 - wallThickness * 0.5)
+	local westWallX = cx - (w * 0.5 - wallThickness * 0.5)
+	local eastWallX = cx + (w * 0.5 - wallThickness * 0.5)
 
-	-- Back wall + side walls
-	makePart({
-		name = "BackWall",
-		size = Vector3.new(w, wallHeight, wallThickness),
-		cframe = CFrame.new(cx, wallHeight * 0.5 + 0.3, backZ),
-		color = wallColor,
-		material = Enum.Material.SmoothPlastic,
-		parent = model,
-	})
-	makePart({
-		name = "LeftWall",
-		size = Vector3.new(wallThickness, wallHeight, d),
-		cframe = CFrame.new(cx - w * 0.5 + wallThickness * 0.5, wallHeight * 0.5 + 0.3, cz),
-		color = wallColor,
-		material = Enum.Material.SmoothPlastic,
-		parent = model,
-	})
-	makePart({
-		name = "RightWall",
-		size = Vector3.new(wallThickness, wallHeight, d),
-		cframe = CFrame.new(cx + w * 0.5 - wallThickness * 0.5, wallHeight * 0.5 + 0.3, cz),
-		color = wallColor,
-		material = Enum.Material.SmoothPlastic,
-		parent = model,
-	})
+	local frontZ = if doorOnNorthEdge then northWallZ else southWallZ
+	local backZ = if doorOnNorthEdge then southWallZ else northWallZ
 
-	-- Front facade with wide open center doorway + glass observation windows
-	local sideSpan = (w - doorwayWidth) * 0.5
-	if sideSpan > 1 then
-		for _, sideSign in { -1, 1 } do
-			local segCenterX = cx + sideSign * (doorwayWidth * 0.5 + sideSpan * 0.5)
-			-- Lower sill
-			makePart({
-				name = "FrontWallSill",
-				size = Vector3.new(sideSpan, 2.4, wallThickness),
-				cframe = CFrame.new(segCenterX, 1.5, frontZ),
-				color = wallColor,
-				material = Enum.Material.SmoothPlastic,
-				parent = model,
-			})
-			-- Large clear window pane
-			makePart({
-				name = "FrontWindow",
-				size = Vector3.new(sideSpan - 1.5, 4.6, 0.3),
-				cframe = CFrame.new(segCenterX, 5.0, frontZ),
-				color = Color3.fromRGB(175, 220, 245),
-				material = Enum.Material.Glass,
-				transparency = 0.65,
-				canCollide = false,
-				parent = model,
-			})
-		end
-	end
-
-	-- Architectural corner columns + open skylight cornice frame + sign portal
+	-- 1. Four Proud Corner Columns centered on wall-centerline corners:
+	--    Outer faces sit at ±(w*0.5 + 0.3) and ±(d*0.5 + 0.3); inner faces at ±(w*0.5 - 1.3) and ±(d*0.5 - 1.3).
+	local pillarHeight = h + 0.4
 	for _, sx in { -1, 1 } do
 		for _, sz in { -1, 1 } do
+			local px = cx + sx * (w * 0.5 - wallThickness * 0.5)
+			local pz = cz + sz * (d * 0.5 - wallThickness * 0.5)
 			makePart({
 				name = "CornerColumn",
-				size = Vector3.new(1.4, h, 1.4),
-				cframe = CFrame.new(
-					cx + sx * (w * 0.5 - 0.7),
-					h * 0.5 + 0.3,
-					cz + sz * (d * 0.5 - 0.7)
-				),
+				size = Vector3.new(pillarWidth, pillarHeight, pillarWidth),
+				cframe = CFrame.new(px, pillarHeight * 0.5, pz),
 				color = accentColor,
 				material = Enum.Material.SmoothPlastic,
 				parent = model,
@@ -494,12 +516,108 @@ local function buildCutawayBuilding(
 		end
 	end
 
-	-- Portal arch above front entrance supporting building signboard
-	local signY = h - 0.8
+	-- 2. Back & Side Walls trimmed strictly between the inner faces of the corner columns (butt joints!)
+	local spanBetweenColumnsX = w - wallThickness - pillarWidth -- (w - 2.6)
+	local spanBetweenColumnsZ = d - wallThickness - pillarWidth -- (d - 2.6)
+
+	makePart({
+		name = "BackWall",
+		size = Vector3.new(spanBetweenColumnsX, wallHeight, wallThickness),
+		cframe = CFrame.new(cx, wallCenterY, backZ),
+		color = wallColor,
+		material = Enum.Material.SmoothPlastic,
+		parent = model,
+	})
+	makePart({
+		name = "LeftWall",
+		size = Vector3.new(wallThickness, wallHeight, spanBetweenColumnsZ),
+		cframe = CFrame.new(westWallX, wallCenterY, cz),
+		color = wallColor,
+		material = Enum.Material.SmoothPlastic,
+		parent = model,
+	})
+	makePart({
+		name = "RightWall",
+		size = Vector3.new(wallThickness, wallHeight, spanBetweenColumnsZ),
+		cframe = CFrame.new(eastWallX, wallCenterY, cz),
+		color = wallColor,
+		material = Enum.Material.SmoothPlastic,
+		parent = model,
+	})
+
+	-- 3. Front Facade: proud doorway jamb posts + butt-jointed window sills & recessed glass panes
+	local jambWidth = 1.2
+	local jambDepth = 1.4 -- 0.2 studs proud of front wall faces
+	local jambHalfX = jambWidth * 0.5
+	local jambCenterOffset = doorwayWidth * 0.5 + jambHalfX
+
+	for _, sideSign in { -1, 1 } do
+		makePart({
+			name = "DoorJamb",
+			size = Vector3.new(jambWidth, wallHeight + 0.2, jambDepth),
+			cframe = CFrame.new(
+				cx + sideSign * jambCenterOffset,
+				wallBottom + (wallHeight + 0.2) * 0.5,
+				frontZ
+			),
+			color = accentColor,
+			material = Enum.Material.SmoothPlastic,
+			parent = model,
+		})
+	end
+
+	-- Each front sill runs strictly from DoorJamb outer X face to CornerColumn inner X face
+	local jambOuterFromCenter = doorwayWidth * 0.5 + jambWidth
+	local columnInnerFromCenter = w * 0.5 - wallThickness * 0.5 - pillarHalf
+	local frontSegmentSpan = columnInnerFromCenter - jambOuterFromCenter
+
+	if frontSegmentSpan > 0.8 then
+		local sillHeight = 2.4
+		local windowHeight = wallHeight - sillHeight - 0.3
+		for _, sideSign in { -1, 1 } do
+			local segCenterX = cx + sideSign * (jambOuterFromCenter + frontSegmentSpan * 0.5)
+			makePart({
+				name = "FrontWallSill",
+				size = Vector3.new(frontSegmentSpan, sillHeight, wallThickness),
+				cframe = CFrame.new(segCenterX, wallBottom + sillHeight * 0.5, frontZ),
+				color = wallColor,
+				material = Enum.Material.SmoothPlastic,
+				parent = model,
+			})
+			makePart({
+				name = "FrontWindow",
+				size = Vector3.new(frontSegmentSpan - 0.4, windowHeight, 0.28),
+				cframe = CFrame.new(
+					segCenterX,
+					wallBottom + sillHeight + windowHeight * 0.5,
+					frontZ
+				),
+				color = Color3.fromRGB(175, 220, 245),
+				material = Enum.Material.Glass,
+				transparency = 0.65,
+				canCollide = false,
+				parent = model,
+			})
+			-- Clean window top mullion bar sitting strictly above glass
+			makePart({
+				name = "WindowTopTrim",
+				size = Vector3.new(frontSegmentSpan, 0.3, wallThickness + 0.16),
+				cframe = CFrame.new(segCenterX, wallBottom + wallHeight - 0.15, frontZ),
+				color = accentColor,
+				material = Enum.Material.SmoothPlastic,
+				canCollide = false,
+				parent = model,
+			})
+		end
+	end
+
+	-- 4. Portal Header Beam sitting strictly ON TOP of the corner columns (Y >= pillarHeight)
+	local headerHeight = 1.2
+	local headerCenterY = pillarHeight + headerHeight * 0.5
 	makePart({
 		name = "PortalHeader",
-		size = Vector3.new(w, 1.2, 1.4),
-		cframe = CFrame.new(cx, h + 0.3, frontZ),
+		size = Vector3.new(w + 1.2, headerHeight, pillarWidth + 0.4),
+		cframe = CFrame.new(cx, headerCenterY, frontZ),
 		color = accentColor,
 		material = Enum.Material.SmoothPlastic,
 		canCollide = false,
@@ -508,21 +626,24 @@ local function buildCutawayBuilding(
 
 	local badgeText = if bldg.kind == "Residential"
 		then "RESIDENTIAL HOME"
+		elseif bldg.kind == "Cafe" then "CAFE & DINER"
 		elseif bldg.kind == "Workplace" then "WORKPLACE"
-		else "PUBLIC RESTROOMS"
-	local signOffsetZ = if doorOnNorthEdge then -0.9 else 0.9
-	local signCf = CFrame.new(cx, signY, frontZ + signOffsetZ)
+		else "PLAZA & PUBLIC WC"
+
+	-- Mount signboard cleanly proud in front of PortalHeader
+	local signOffsetZ = if doorOnNorthEdge then -(pillarHalf + 0.55) else (pillarHalf + 0.55)
+	local signCf = CFrame.new(cx, pillarHeight - 1.2, frontZ + signOffsetZ)
 		* CFrame.Angles(0, if doorOnNorthEdge then math.pi else 0, 0)
 	buildSignboard(
 		model,
 		signCf,
-		Vector3.new(math.min(28, w - 4), 4.2, 0.5),
+		Vector3.new(math.min(30, w - 6), 4.0, 0.45),
 		bldg.name,
 		badgeText,
 		accentColor
 	)
 
-	-- Instantiate interior functional stations
+	-- 5. Instantiate interior functional stations
 	for _, stId in bldg.stationIds do
 		local station = city.stationsById[stId]
 		if station ~= nil then
@@ -541,7 +662,6 @@ function CityBuilder.build(city: Types.City): CityVisuals
 		defaultBaseplate:Destroy()
 	end
 
-	-- Pleasant atmospheric lighting
 	Lighting.Brightness = 2.2
 	Lighting.OutdoorAmbient = Color3.fromRGB(118, 126, 142)
 	Lighting.Ambient = Color3.fromRGB(78, 84, 96)
@@ -567,7 +687,7 @@ function CityBuilder.build(city: Types.City): CityVisuals
 	local streetLights: { PointLight } = {}
 	local clockLabels: { TextLabel } = {}
 
-	-- Surrounding grass baseplate
+	-- Surrounding grass ground plane (top strictly at Y = 0.0)
 	makePart({
 		name = "CityGround",
 		size = Vector3.new(city.worldWidth + 160, 2, city.worldDepth + 160),
@@ -577,12 +697,12 @@ function CityBuilder.build(city: Types.City): CityVisuals
 		parent = rootFolder,
 	})
 
-	-- Roads, lane markings, and intersection crosswalks
+	-- Roads (top at Y = 0.12, lane dashes strictly on top at Y = 0.13..0.16)
 	for _, road in city.roads do
 		makePart({
 			name = road.id,
-			size = Vector3.new(road.size.x, 0.2, road.size.z),
-			cframe = CFrame.new(road.center.x, 0.05, road.center.z),
+			size = Vector3.new(road.size.x, 0.12, road.size.z),
+			cframe = CFrame.new(road.center.x, 0.06, road.center.z),
 			color = Color3.fromRGB(50, 54, 62),
 			material = Enum.Material.Asphalt,
 			parent = roadsFolder,
@@ -591,8 +711,8 @@ function CityBuilder.build(city: Types.City): CityVisuals
 		if road.orientation == "Horizontal" then
 			makePart({
 				name = "CenterLine",
-				size = Vector3.new(road.size.x * 0.7, 0.05, 0.5),
-				cframe = CFrame.new(road.center.x, 0.16, road.center.z),
+				size = Vector3.new(road.size.x * 0.7, 0.04, 0.5),
+				cframe = CFrame.new(road.center.x, 0.14, road.center.z),
 				color = Color3.fromRGB(228, 192, 74),
 				material = Enum.Material.SmoothPlastic,
 				canCollide = false,
@@ -601,8 +721,8 @@ function CityBuilder.build(city: Types.City): CityVisuals
 		elseif road.orientation == "Vertical" then
 			makePart({
 				name = "CenterLine",
-				size = Vector3.new(0.5, 0.05, road.size.z * 0.7),
-				cframe = CFrame.new(road.center.x, 0.16, road.center.z),
+				size = Vector3.new(0.5, 0.04, road.size.z * 0.7),
+				cframe = CFrame.new(road.center.x, 0.14, road.center.z),
 				color = Color3.fromRGB(228, 192, 74),
 				material = Enum.Material.SmoothPlastic,
 				canCollide = false,
@@ -611,42 +731,61 @@ function CityBuilder.build(city: Types.City): CityVisuals
 		end
 	end
 
-	-- City Blocks (concrete sidewalk aprons + central park lawn + streetlamps + clock tower)
+	-- City Blocks (sidewalk slab Y in [0.0, 0.24]; building floors sit above at Y = 0.40)
 	for _, block in city.blocks do
 		makePart({
 			name = string.format("Sidewalk_%d_%d", block.row, block.col),
-			size = Vector3.new(block.size.x, 0.3, block.size.z),
-			cframe = CFrame.new(block.center.x, 0.15, block.center.z),
+			size = Vector3.new(block.size.x, 0.24, block.size.z),
+			cframe = CFrame.new(block.center.x, 0.12, block.center.z),
 			color = Color3.fromRGB(192, 196, 202),
 			material = Enum.Material.Concrete,
 			parent = blocksFolder,
 		})
 
-		-- Streetlamps on opposite corners of each block
 		local lampOffset = block.size.x * 0.5 - 4
 		table.insert(
 			streetLights,
 			buildStreetLamp(
 				blocksFolder,
-				Vector3.new(block.center.x - lampOffset, 0.3, block.center.z - lampOffset)
+				Vector3.new(block.center.x - lampOffset, 0.24, block.center.z - lampOffset)
 			)
 		)
 		table.insert(
 			streetLights,
 			buildStreetLamp(
 				blocksFolder,
-				Vector3.new(block.center.x + lampOffset, 0.3, block.center.z + lampOffset)
+				Vector3.new(block.center.x + lampOffset, 0.24, block.center.z + lampOffset)
 			)
 		)
 
 		if block.isPlaza then
-			-- Lush green park interior
+			-- Central Park Lawn sitting cleanly atop sidewalk apron (Y in [0.24, 0.34])
 			makePart({
 				name = "CentralParkLawn",
-				size = Vector3.new(block.size.x - 10, 0.34, block.size.z - 10),
-				cframe = CFrame.new(block.center.x, 0.17, block.center.z),
+				size = Vector3.new(block.size.x - 10, 0.1, block.size.z - 10),
+				cframe = CFrame.new(block.center.x, 0.29, block.center.z),
 				color = Color3.fromRGB(96, 162, 92),
 				material = Enum.Material.Grass,
+				parent = blocksFolder,
+			})
+
+			-- Plaza Food Kiosk Stand next to the outdoor patio tables
+			local kioskPos = Vector3.new(block.center.x - 28, 0.34, block.center.z + 10)
+			makePart({
+				name = "FoodKioskCounter",
+				size = Vector3.new(4.5, 3.2, 8.5),
+				cframe = CFrame.new(kioskPos.X, kioskPos.Y + 1.6, kioskPos.Z),
+				color = Color3.fromRGB(196, 92, 58),
+				material = Enum.Material.Wood,
+				parent = blocksFolder,
+			})
+			makePart({
+				name = "FoodKioskAwning",
+				size = Vector3.new(6.2, 0.6, 9.6),
+				cframe = CFrame.new(kioskPos.X + 0.4, kioskPos.Y + 6.8, kioskPos.Z),
+				color = Color3.fromRGB(238, 178, 72),
+				material = Enum.Material.Fabric,
+				canCollide = false,
 				parent = blocksFolder,
 			})
 
@@ -655,19 +794,19 @@ function CityBuilder.build(city: Types.City): CityVisuals
 			spawn.Name = "PlazaSpawn"
 			spawn.Anchored = true
 			spawn.Neutral = true
-			spawn.Size = Vector3.new(10, 0.5, 10)
-			spawn.CFrame = CFrame.new(city.spawnPosition.x, 0.38, city.spawnPosition.z)
+			spawn.Size = Vector3.new(10, 0.2, 10)
+			spawn.CFrame = CFrame.new(city.spawnPosition.x, 0.44, city.spawnPosition.z)
 			spawn.Color = Color3.fromRGB(214, 208, 192)
 			spawn.Material = Enum.Material.Cobblestone
 			spawn.TopSurface = Enum.SurfaceType.Smooth
 			spawn.Parent = blocksFolder
 
 			-- Central Clock Obelisk
-			local towerPos = Vector3.new(block.center.x, 0, block.center.z + 24)
+			local towerPos = Vector3.new(block.center.x, 0.34, block.center.z + 25)
 			makePart({
 				name = "ClockTowerPillar",
-				size = Vector3.new(4.2, 16, 4.2),
-				cframe = CFrame.new(towerPos.X, 8.2, towerPos.Z),
+				size = Vector3.new(4.2, 15.6, 4.2),
+				cframe = CFrame.new(towerPos.X, towerPos.Y + 7.8, towerPos.Z),
 				color = Color3.fromRGB(64, 72, 86),
 				material = Enum.Material.Slate,
 				parent = blocksFolder,
@@ -675,7 +814,7 @@ function CityBuilder.build(city: Types.City): CityVisuals
 			local clockHead = makePart({
 				name = "ClockHead",
 				size = Vector3.new(5.4, 3.2, 5.4),
-				cframe = CFrame.new(towerPos.X, 17.6, towerPos.Z),
+				cframe = CFrame.new(towerPos.X, towerPos.Y + 17.2, towerPos.Z),
 				color = Color3.fromRGB(28, 32, 42),
 				material = Enum.Material.Metal,
 				parent = blocksFolder,
@@ -709,7 +848,6 @@ function CityBuilder.build(city: Types.City): CityVisuals
 		end
 	end
 
-	-- Buildings & Stations
 	for _, bldg in city.buildings do
 		buildCutawayBuilding(buildingsFolder, city, bldg, toiletVisuals)
 	end
@@ -729,7 +867,6 @@ function CityBuilder.updateDynamicVisuals(
 	minuteOfDay: number,
 	clockText: string
 )
-	-- 1. Update toilet occupancy beacons
 	for stId, tv in visuals.toiletVisuals do
 		local st = city.stationsById[stId]
 		if st ~= nil then
@@ -749,7 +886,6 @@ function CityBuilder.updateDynamicVisuals(
 		end
 	end
 
-	-- 2. Update plaza clock tower & time-of-day lighting
 	local towerText = string.format("DAY %d\n%s", day, clockText)
 	for _, lbl in visuals.clockLabels do
 		lbl.Text = towerText
