@@ -1,48 +1,29 @@
-# roblox-game-test
+# Roblox
 
-Lean Roblox game repository configured for Google Antigravity + Rokit + Rojo + Luau LSP + Selene + StyLua + Lune.
+Umbrella repository mounting SimiaCryptus Roblox game projects as Git submodules.
 
-## Toolchain
+## Projects
 
-All CLI tools are pinned in [`rokit.toml`](./rokit.toml). Install or sync them with:
+| Directory | Repository | Description |
+| --- | --- | --- |
+| [`gummy-lab-simulator/`](./gummy-lab-simulator) | `SimiaCryptus/gummy-lab-simulator` | Gummy Lab Simulator — 3D factory, minigame, and codex |
+| [`singularity-drift/`](./singularity-drift) | `SimiaCryptus/singularity-drift` | Singularity Drift — Supernonlinear gravity obby |
+| [`monkeylander/`](./monkeylander) | `SimiaCryptus/monkeylander` | MONKEYLANDER — 6-limb primate combat and economy game |
+| [`crossaxis/`](./crossaxis) | `SimiaCryptus/crossaxis` | CrossAxis — Orthogonal slice 2D-in-3D platformer |
+| [`relativity/`](./relativity) | `SimiaCryptus/relativity` | Relativity — Escher gravity coin-tag game |
+| [`gyroid-rush/`](./gyroid-rush) | `SimiaCryptus/gyroid-rush` | Gyroid Rush — Momentum tag on a 3D toroidal gyroid |
+| [`grand-theft-audubon/`](./grand-theft-audubon) | `SimiaCryptus/grand-theft-audubon` | Grand Theft Audubon — Urban wildlife physics simulator |
+| [`obby-chess/`](./obby-chess) | `SimiaCryptus/obby-chess` | Obby Chess — Chess with obby capture duels |
+| [`procedural-city-sim/`](./procedural-city-sim) | `SimiaCryptus/procedural-city-sim` | Procedural City & Citizen Life Simulation |
 
-```powershell
-rokit install
+## Cloning
+
+```bash
+git clone --recurse-submodules https://github.com/SimiaCryptus/Roblox.git
 ```
 
-Included tools:
-- **Rojo** — builds `.rbxl` places and syncs files with Roblox Studio (`rojo serve`)
-- **Luau LSP** — strict Luau type checking (`luau-lsp analyze`)
-- **Selene** — Roblox-aware static analysis
-- **StyLua** — consistent Luau formatting
-- **Lune** — standalone Luau runtime for fast local unit tests
-- **Wally** — optional package manager (kept unused until external dependencies are needed)
+Or in an existing checkout:
 
-## Standard Commands
-
-| Script | Purpose |
-| ------ | ------- |
-| `.\scripts\check.ps1` | Run StyLua format check, Selene lint, Rojo sourcemap, and Luau LSP type check (pass `-DownloadTypes` once to fetch Roblox type definitions, or `-Fix` to auto-format) |
-| `.\scripts\test.ps1` | Run standalone Luau unit tests via Lune |
-| `.\scripts\build.ps1` | Generate `sourcemap.json` and build `build/game.rbxl` |
-| `.\scripts\publish.ps1 -ConfirmPublish` | Build and upload to Roblox Open Cloud (requires explicit confirmation and Open Cloud env vars) |
-| `rojo serve` | Live-sync `src/` into Roblox Studio for visual editing and playtesting |
-
-## Repository Layout
-
-```text
-.
-├── .agent/                 # Antigravity project skills
-├── AGENTS.md               # Always-on Antigravity project rules
-├── src/
-│   ├── client/             # StarterPlayerScripts (LocalScripts)
-│   ├── server/             # ServerScriptService (Server Scripts)
-│   └── shared/             # ReplicatedStorage.Shared (pure ModuleScripts)
-├── tests/                  # Lune unit tests
-├── scripts/                # Stable automation entry points
-├── default.project.json    # Rojo project mapping
-├── rokit.toml              # Pinned Roblox CLI toolchain
-├── stylua.toml             # StyLua formatting rules
-├── selene.toml             # Selene linter config
-└── .luaurc                 # Luau strict mode config
+```bash
+git submodule update --init --recursive
 ```

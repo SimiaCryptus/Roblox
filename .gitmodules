@@ -1,0 +1,36 @@
+[submodule "gummy-lab-simulator"]
+	path = gummy-lab-simulator
+	url = https://github.com/SimiaCryptus/gummy-lab-simulator.git
+	branch = main
+[submodule "singularity-drift"]
+	path = singularity-drift
+	url = https://github.com/SimiaCryptus/singularity-drift.git
+	branch = main
+[submodule "monkeylander"]
+	path = monkeylander
+	url = https://github.com/SimiaCryptus/monkeylander.git
+	branch = main
+[submodule "crossaxis"]
+	path = crossaxis
+	url = https://github.com/SimiaCryptus/crossaxis.git
+	branch = main
+[submodule "relativity"]
+	path = relativity
+	url = https://github.com/SimiaCryptus/relativity.git
+	branch = main
+[submodule "gyroid-rush"]
+	path = gyroid-rush
+	url = https://github.com/SimiaCryptus/gyroid-rush.git
+	branch = main
+[submodule "grand-theft-audubon"]
+	path = grand-theft-audubon
+	url = https://github.com/SimiaCryptus/grand-theft-audubon.git
+	branch = main
+[submodule "obby-chess"]
+	path = obby-chess
+	url = https://github.com/SimiaCryptus/obby-chess.git
+	branch = main
+[submodule "procedural-city-sim"]
+	path = procedural-city-sim
+	url = https://github.com/SimiaCryptus/procedural-city-sim.git
+	branch = main
