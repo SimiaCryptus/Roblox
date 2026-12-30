@@ -1,0 +1,40 @@
+--!strict
+
+local Types = require("./Types")
+
+local Remotes = {
+	FOLDER_NAME = "CitySimRemotes",
+	GET_CITIZEN_REPORT = "GetCitizenReport",
+	GET_CITY_OVERVIEW = "GetCityOverview",
+	OPEN_CITIZEN_REPORT = "OpenCitizenReport",
+	CLOCK_SYNC = "ClockSync",
+	ADMIN_COMMAND = "AdminCommand",
+}
+
+export type ClockSyncPayload = {
+	day: number,
+	minuteOfDay: number,
+	clockText: string,
+	timeScale: number,
+	seed: number,
+	population: number,
+	friendCount: number,
+}
+
+export type CitizenDirectoryItem = {
+	id: string,
+	displayName: string,
+	origin: Types.CitizenOrigin,
+	jobTitle: string,
+	activity: Types.ActivityKind,
+	bowelPercent: number,
+	energyPercent: number,
+	isInterrupted: boolean,
+}
+
+export type AdminCommandPayload = {
+	action: "Speed0x" | "Speed1x" | "Speed5x" | "Speed20x" | "CoffeeRush" | "FocusCitizen",
+	citizenId: string?,
+}
+
+return Remotes
