@@ -98,9 +98,17 @@ async function auditGame(gameDir) {
   }
 
   // 3. Required project files
-  for (const rel of ['README.md', 'AGENTS.md', 'rokit.toml', 'default.project.json']) {
+  for (const rel of ['README.md', 'TOOLCHAIN.md', 'AGENTS.md', 'rokit.toml', 'default.project.json']) {
     if (!(await exists(path.join(absDir, rel)))) {
       errors.push(`Missing ${rel}`);
+    }
+  }
+
+  const readmePath = path.join(absDir, 'README.md');
+  if (await exists(readmePath)) {
+    const readmeMd = await fs.readFile(readmePath, 'utf8');
+    if (/^#\s+roblox-game-test\b/im.test(readmeMd)) {
+      errors.push('README.md still uses the template heading "# roblox-game-test"');
     }
   }
 

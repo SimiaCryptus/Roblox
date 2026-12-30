@@ -27,7 +27,8 @@ Each Roblox game lives in its own standalone Git repository under `SimiaCryptus/
 Roblox/<slug>/
 ├── entry.json              # Catalog sidecar (source of truth for root manifest.json)
 ├── COGNOTIK.md             # Player-facing catalog guide (rendered in Roblox/index.html)
-├── README.md               # Developer/GitHub README (toolchain, controls, architecture)
+├── README.md               # Developer/GitHub README (overview, highlights, links)
+├── TOOLCHAIN.md            # Standard "How to Use This Project, Repo & Toolchain" guide
 ├── AGENTS.md               # Always-on Antigravity rules for this game
 ├── rokit.toml              # Pinned CLI tools (rojo, luau-lsp, selene, stylua, lune)
 ├── default.project.json    # Rojo DataModel definition
@@ -66,7 +67,8 @@ Following the Cognotik Games & Tools convention, each project separates machine-
 | :--- | :--- | :--- |
 | `entry.json` | Catalog build & indexers | Canonical metadata compiled into root `manifest.json` and `llms.txt` (see [`docs/entry-schema.md`](./entry-schema.md)). |
 | `COGNOTIK.md` | Players & catalog visitors | Warm, plain-English game overview with zero assumed CS/Luau jargon. Rendered in the catalog reader modal. |
-| `README.md` | Developers & contributors | Rokit setup, architecture, scripts, and Roblox Studio sync instructions. |
+| `README.md` | Developers & contributors | Project overview, gameplay/engineering highlights, design doc links, and quickstart. |
+| `TOOLCHAIN.md` | Developers & contributors | Standardized "How to Use This Project, Repo & Toolchain" guide (Releases, Rokit, Rojo, Lune, CI, Open Cloud). |
 
 ### `COGNOTIK.md` Rules
 
