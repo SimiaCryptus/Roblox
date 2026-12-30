@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cognotik Roblox — Game Catalog</title>
+    <meta
+      name="description"
+      content="Catalog of SimiaCryptus Roblox games built with strict Luau, Rokit, Rojo, and Lune."
+    />
+    <link rel="stylesheet" href="css/catalog.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="./">
+          <span class="brand-glyph" aria-hidden="true">❖</span>
+          <span class="brand-text">
+            <strong>Cognotik Roblox</strong>
+            <small>SimiaCryptus Luau Arcade</small>
+          </span>
+        </a>
+
+        <nav class="topbar-nav" aria-label="Primary links">
+          <a href="docs/standards.md">Standards</a>
+          <a href="docs/entry-schema.md">Schema</a>
+          <a href="manifest.json">manifest.json</a>
+          <a href="https://github.com/SimiaCryptus/Roblox" target="_blank" rel="noopener">GitHub ↗</a>
+          <button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle theme" title="Toggle theme">
+            ◐
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <main class="container">
+      <section class="hero">
+        <h1>Roblox Game Catalog</h1>
+        <p class="hero-sub">
+          Standalone strict-Luau experiences maintained as individual repositories and indexed from each game's
+          <code>entry.json</code> sidecar.
+        </p>
+
+        <div class="controls">
+          <label class="search-wrap">
+            <span class="sr-only">Search Roblox games</span>
+            <input
+              id="search-input"
+              type="search"
+              placeholder="Search games, mechanics, or tags…"
+              autocomplete="off"
+            />
+          </label>
+          <div id="status-summary" class="status-summary" aria-live="polite">Loading catalog…</div>
+        </div>
+
+        <div id="tag-bar" class="tag-bar" role="group" aria-label="Filter by tag"></div>
+      </section>
+
+      <section id="catalog-grid" class="grid" aria-label="Roblox games"></section>
+    </main>
+
+    <footer class="ring-footer">
+      <nav class="ring-inner" aria-label="Cognotik Web Ring">
+        <span class="ring-label">Cognotik Web Ring:</span>
+        <a href="https://games.cognotik.com/">⚄ Games</a>
+        <a href="https://math.cognotik.com/">∑ Math</a>
+        <a href="https://tools.cognotik.com/">⬡ Tools</a>
+        <a href="https://essays.cognotik.com/">§ Essays</a>
+        <span class="ring-current">❖ Roblox</span>
+      </nav>
+    </footer>
+
+    <dialog id="guide-modal" class="guide-modal" aria-labelledby="modal-title">
+      <div class="modal-header">
+        <div>
+          <h2 id="modal-title">Game Guide</h2>
+          <p id="modal-meta" class="modal-meta"></p>
+        </div>
+        <button type="button" id="modal-close" class="icon-btn" aria-label="Close guide">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+      <div class="modal-footer">
+        <a id="modal-repo" class="btn btn-secondary" href="#" target="_blank" rel="noopener">View Repository ↗</a>
+        <a id="modal-play" class="btn btn-primary" href="#" target="_blank" rel="noopener" hidden>Play on Roblox ↗</a>
+      </div>
+    </dialog>
+
+    <script type="module" src="js/catalog.js"></script>
+  </body>
+</html>

@@ -1,0 +1,31 @@
+# Cognotik Roblox
+
+> Umbrella catalog and engineering standards for SimiaCryptus Roblox experiences built with strict Luau (`--!strict`), Rokit, Rojo, Selene, StyLua, and Lune.
+
+## Documentation
+
+- [README](README.md): Repository overview, submodule list, and quickstart commands
+- [Engineering & Catalog Standards](docs/standards.md): RFC-2119 standards for Luau code, `entry.json`, `COGNOTIK.md`, and publishing
+- [Entry Schema Reference](docs/entry-schema.md): Field-by-field contract for `entry.json` and `manifest.json`
+- [Developer Experience Guide](docs/dev-experience.md): Toolchain setup, adding games, and running checks
+- [Agent Guidelines](AGENTS.md): Always-on rules for agentic coding in this repository
+- [Catalog Manifest](manifest.json): Machine-readable compiled index of all Roblox games
+
+## Games (9)
+
+- [Gummy Lab Simulator](gummy-lab-simulator/COGNOTIK.md) (playable) [Simulation, Sandbox]: Run a vibrant 3D candy factory where you mix rare flavors, pour custom molds in an interactive timing minigame, fill customer orders, and complete your Gummy Codex.
+- [Singularity Drift](singularity-drift/COGNOTIK.md) (playable) [Obby & Physics, Platformer]: Race through an 8-stage cosmic obstacle course where gravity bends into pulsing waves, orbital planetoids, magnetic arches, velocity warps, and 450-degree helical tunnels.
+- [MONKEYLANDER](monkeylander/COGNOTIK.md) (prototype) [Action & Combat, Multiplayer]: Duel rival warrior monkeys across treetops and ruined factory rafters using a 6-limb weapon budget—then decide whether to consume fallen rivals for skills or sell them for steel.
+- [CrossAxis](crossaxis/COGNOTIK.md) (playable) [Platformer, Procedural, Multiplayer]: Play a classic 2D side-scrolling platformer hidden inside a 3D grid of intersecting worlds—rotate 90 degrees at any flag to step into the perpendicular level right beside you.
+- [Relativity](relativity/COGNOTIK.md) (playable) [Arcade & Tag, Procedural, Multiplayer]: Sprint, hide, and collect coins across shifting Escher-inspired room networks where walls and ceilings become walkable floors at the press of a button.
+- [Gyroid Rush](gyroid-rush/COGNOTIK.md) (playable) [Arcade & Tag, Obby & Physics, Multiplayer]: Carve at high speed across an endless, looping 3D skatepark of twisting tunnels and arches in multiplayer momentum tag, chaining coin ribbons to build stealable jackpots.
+- [Grand Theft Audubon](grand-theft-audubon/COGNOTIK.md) (prototype) [Simulation, Sandbox, Multiplayer]: Inhabit a pigeon, crow, hawk, squirrel, raccoon, or rat in an oversized city park where real aerodynamics and animal biology turn everyday foraging into chaotic heists.
+- [Obby Chess](obby-chess/COGNOTIK.md) (playable) [Board & Strategy, Obby & Physics, Multiplayer]: Play classical chess with a twist: every piece capture triggers a live obstacle-course duel tailored to the attacking piece's stats, with optional move advisors and handicaps.
+- [Procedural City Sim](procedural-city-sim/COGNOTIK.md) (playable) [Simulation, Procedural, Sandbox]: Roam a freshly generated 3D city of autonomous citizens commuting, working, eating, and improvising their daily routines—and talk to anyone to inspect their full live schedule.
+
+## Cognotik Web Ring
+
+- [Cognotik Games](https://games.cognotik.com/): Interactive 3D Browser Arcade
+- [Mathematical Explorations](https://math.cognotik.com/): Living 3D Research Pinboard
+- [Cognotik Tools](https://tools.cognotik.com/): Local-First 3D Workbench
+- [Cognotik Essays](https://essays.cognotik.com/): 3D Library & Idea Constellation

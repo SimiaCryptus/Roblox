@@ -1,0 +1,23 @@
+{
+  "type": "module",
+  "name": "cognotik-roblox",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Umbrella catalog, standards, and build/validation orchestrator for SimiaCryptus Roblox game repositories.",
+  "author": "SimiaCryptus",
+  "scripts": {
+    "manifest:build": "node scripts/build-manifest.mjs",
+    "manifest:build:check": "node scripts/build-manifest.mjs --check",
+    "standards:check": "node scripts/check-standards.mjs",
+    "standards:check:strict": "node scripts/check-standards.mjs --strict",
+    "standards:report": "node scripts/check-standards.mjs --json",
+    "llms-txt": "node scripts/generate-llms-txt.mjs",
+    "llms-txt:check": "node scripts/generate-llms-txt.mjs --check",
+    "build": "npm run manifest:build && npm run llms-txt",
+    "validate": "npm run manifest:build:check && npm run llms-txt:check && npm run standards:check",
+    "serve": "npx http-server -p 8080 -c-1"
+  },
+  "engines": {
+    "node": ">=20.11.0"
+  }
+}

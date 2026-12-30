@@ -1,0 +1,9 @@
+logs/
+node_modules/
+build/
+*.rbxl
+*.rbxlx
+sourcemap.json
+globalTypes.d.luau
+.DS_Store
+Thumbs.db

@@ -1,0 +1,261 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-30T18:46:42.548Z",
+  "counts": {
+    "roblox-game": 9
+  },
+  "entries": [
+    {
+      "id": "gummy-lab-simulator",
+      "title": "Gummy Lab Simulator",
+      "description": "Run a vibrant 3D candy factory where you mix rare flavors, pour custom molds in an interactive timing minigame, fill customer orders, and complete your Gummy Codex.",
+      "tags": [
+        "Simulation",
+        "Sandbox"
+      ],
+      "category": "roblox-game",
+      "status": "playable",
+      "players": "1–8",
+      "readme": "COGNOTIK.md",
+      "author": "SimiaCryptus",
+      "order": 1,
+      "repo": {
+        "url": "https://github.com/SimiaCryptus/gummy-lab-simulator.git",
+        "branch": "main",
+        "commit": "35bc6169b7069bfd323728abd835b51714b47072",
+        "path": "gummy-lab-simulator",
+        "submodule": true
+      },
+      "dir": "gummy-lab-simulator",
+      "source": "gummy-lab-simulator/entry.json",
+      "section": "games",
+      "icon": "GL",
+      "launchLabel": "Explore Gummy Lab"
+    },
+    {
+      "id": "singularity-drift",
+      "title": "Singularity Drift",
+      "description": "Race through an 8-stage cosmic obstacle course where gravity bends into pulsing waves, orbital planetoids, magnetic arches, velocity warps, and 450-degree helical tunnels.",
+      "tags": [
+        "Obby & Physics",
+        "Platformer"
+      ],
+      "category": "roblox-game",
+      "status": "playable",
+      "players": "1–12",
+      "readme": "COGNOTIK.md",
+      "author": "SimiaCryptus",
+      "order": 2,
+      "repo": {
+        "url": "https://github.com/SimiaCryptus/singularity-drift.git",
+        "branch": "main",
+        "commit": "dc496773dcd8beb75a019b4f837b5104693c6dd5",
+        "path": "singularity-drift",
+        "submodule": true
+      },
+      "dir": "singularity-drift",
+      "source": "singularity-drift/entry.json",
+      "section": "games",
+      "icon": "SD",
+      "launchLabel": "Explore Singularity Drift"
+    },
+    {
+      "id": "monkeylander",
+      "title": "MONKEYLANDER",
+      "description": "Duel rival warrior monkeys across treetops and ruined factory rafters using a 6-limb weapon budget—then decide whether to consume fallen rivals for skills or sell them for steel.",
+      "tags": [
+        "Action & Combat",
+        "Multiplayer"
+      ],
+      "category": "roblox-game",
+      "status": "prototype",
+      "players": "16–24",
+      "readme": "COGNOTIK.md",
+      "author": "SimiaCryptus",
+      "order": 3,
+      "repo": {
+        "url": "https://github.com/SimiaCryptus/monkeylander.git",
+        "branch": "main",
+        "commit": "c8b112c472a5ae382dac23c32f54a92e167df61a",
+        "path": "monkeylander",
+        "submodule": true
+      },
+      "dir": "monkeylander",
+      "source": "monkeylander/entry.json",
+      "section": "games",
+      "icon": "ML",
+      "launchLabel": "Explore MONKEYLANDER"
+    },
+    {
+      "id": "crossaxis",
+      "title": "CrossAxis",
+      "description": "Play a classic 2D side-scrolling platformer hidden inside a 3D grid of intersecting worlds—rotate 90 degrees at any flag to step into the perpendicular level right beside you.",
+      "tags": [
+        "Platformer",
+        "Procedural",
+        "Multiplayer"
+      ],
+      "category": "roblox-game",
+      "status": "playable",
+      "players": "1–12",
+      "readme": "COGNOTIK.md",
+      "screenshots": [
+        "screenshot.png"
+      ],
+      "author": "SimiaCryptus",
+      "order": 4,
+      "repo": {
+        "url": "https://github.com/SimiaCryptus/crossaxis.git",
+        "branch": "main",
+        "commit": "7c59c6c0bc623ff331c5951c30c36bd65fbb26c0",
+        "path": "crossaxis",
+        "submodule": true
+      },
+      "dir": "crossaxis",
+      "source": "crossaxis/entry.json",
+      "section": "games",
+      "icon": "CA",
+      "launchLabel": "Explore CrossAxis"
+    },
+    {
+      "id": "relativity",
+      "title": "Relativity",
+      "description": "Sprint, hide, and collect coins across shifting Escher-inspired room networks where walls and ceilings become walkable floors at the press of a button.",
+      "tags": [
+        "Arcade & Tag",
+        "Procedural",
+        "Multiplayer"
+      ],
+      "category": "roblox-game",
+      "status": "playable",
+      "players": "1–10",
+      "readme": "COGNOTIK.md",
+      "author": "SimiaCryptus",
+      "order": 5,
+      "repo": {
+        "url": "https://github.com/SimiaCryptus/relativity.git",
+        "branch": "main",
+        "commit": "7f8b0e01066aeda3a762bb50ee27f4b6347a2d84",
+        "path": "relativity",
+        "submodule": true
+      },
+      "dir": "relativity",
+      "source": "relativity/entry.json",
+      "section": "games",
+      "icon": "RL",
+      "launchLabel": "Explore Relativity"
+    },
+    {
+      "id": "gyroid-rush",
+      "title": "Gyroid Rush",
+      "description": "Carve at high speed across an endless, looping 3D skatepark of twisting tunnels and arches in multiplayer momentum tag, chaining coin ribbons to build stealable jackpots.",
+      "tags": [
+        "Arcade & Tag",
+        "Obby & Physics",
+        "Multiplayer"
+      ],
+      "category": "roblox-game",
+      "status": "playable",
+      "players": "1–6",
+      "readme": "COGNOTIK.md",
+      "author": "SimiaCryptus",
+      "order": 6,
+      "repo": {
+        "url": "https://github.com/SimiaCryptus/gyroid-rush.git",
+        "branch": "main",
+        "commit": "4ee13058408f4ecbcf9609f92080e8bc85964776",
+        "path": "gyroid-rush",
+        "submodule": true
+      },
+      "dir": "gyroid-rush",
+      "source": "gyroid-rush/entry.json",
+      "section": "games",
+      "icon": "GR",
+      "launchLabel": "Explore Gyroid Rush"
+    },
+    {
+      "id": "grand-theft-audubon",
+      "title": "Grand Theft Audubon",
+      "description": "Inhabit a pigeon, crow, hawk, squirrel, raccoon, or rat in an oversized city park where real aerodynamics and animal biology turn everyday foraging into chaotic heists.",
+      "tags": [
+        "Simulation",
+        "Sandbox",
+        "Multiplayer"
+      ],
+      "category": "roblox-game",
+      "status": "prototype",
+      "players": "1–16",
+      "readme": "COGNOTIK.md",
+      "author": "SimiaCryptus",
+      "order": 7,
+      "repo": {
+        "url": "https://github.com/SimiaCryptus/grand-theft-audubon.git",
+        "branch": "main",
+        "commit": "a765def57d07c6a5fe091bdf1335fe0167252916",
+        "path": "grand-theft-audubon",
+        "submodule": true
+      },
+      "dir": "grand-theft-audubon",
+      "source": "grand-theft-audubon/entry.json",
+      "section": "games",
+      "icon": "GA",
+      "launchLabel": "Explore Grand Theft Audubon"
+    },
+    {
+      "id": "obby-chess",
+      "title": "Obby Chess",
+      "description": "Play classical chess with a twist: every piece capture triggers a live obstacle-course duel tailored to the attacking piece's stats, with optional move advisors and handicaps.",
+      "tags": [
+        "Board & Strategy",
+        "Obby & Physics",
+        "Multiplayer"
+      ],
+      "category": "roblox-game",
+      "status": "playable",
+      "players": "1–2",
+      "readme": "COGNOTIK.md",
+      "author": "SimiaCryptus",
+      "order": 8,
+      "repo": {
+        "url": "https://github.com/SimiaCryptus/obby-chess.git",
+        "branch": "main",
+        "commit": "0677833927b72065d38f9d63c6375bb1215498bc",
+        "path": "obby-chess",
+        "submodule": true
+      },
+      "dir": "obby-chess",
+      "source": "obby-chess/entry.json",
+      "section": "games",
+      "icon": "OC",
+      "launchLabel": "Explore Obby Chess"
+    },
+    {
+      "id": "procedural-city-sim",
+      "title": "Procedural City Sim",
+      "description": "Roam a freshly generated 3D city of autonomous citizens commuting, working, eating, and improvising their daily routines—and talk to anyone to inspect their full live schedule.",
+      "tags": [
+        "Simulation",
+        "Procedural",
+        "Sandbox"
+      ],
+      "category": "roblox-game",
+      "status": "playable",
+      "players": "1–8",
+      "readme": "COGNOTIK.md",
+      "author": "SimiaCryptus",
+      "order": 9,
+      "repo": {
+        "url": "https://github.com/SimiaCryptus/procedural-city-sim.git",
+        "branch": "main",
+        "commit": "c6ba06ecfa8feb617630eafed179edbc529ac8b0",
+        "path": "procedural-city-sim",
+        "submodule": true
+      },
+      "dir": "procedural-city-sim",
+      "source": "procedural-city-sim/entry.json",
+      "section": "games",
+      "icon": "PC",
+      "launchLabel": "Explore Procedural City Sim"
+    }
+  ]
+}
