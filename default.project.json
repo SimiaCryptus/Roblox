@@ -2,6 +2,12 @@
   "name": "roblox-game-test",
   "tree": {
     "$className": "DataModel",
+    "Chat": {
+      "$className": "Chat",
+      "$properties": {
+        "LoadDefaultChat": false
+      }
+    },
     "ReplicatedStorage": {
       "Shared": {
         "$path": "src/shared"
@@ -17,6 +23,12 @@
         "Client": {
           "$path": "src/client"
         }
+      }
+    },
+    "TextChatService": {
+      "$className": "TextChatService",
+      "$properties": {
+        "ChatVersion": "TextChatService"
       }
     }
   }
