@@ -19,7 +19,7 @@ The keywords **MUST**, **SHOULD**, and **MAY** are used in the RFC 2119 sense.
 
 ## 1. Repository & Submodule Layout
 
-Each Roblox game lives in its own standalone private Git repository under `SimiaCryptus/<slug>` (kebab-case) and is mounted as a Git submodule directly under `Roblox/<slug>/` tracking `branch = main`.
+Each Roblox game lives in its own standalone Git repository under `SimiaCryptus/<slug>` (kebab-case) and is mounted as a Git submodule directly under `Roblox/<slug>/` tracking `branch = main`.
 
 ### Canonical Game Root Layout
 

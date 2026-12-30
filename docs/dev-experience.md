@@ -69,7 +69,7 @@ Run from `Roblox/`:
 
 ## 5. Adding a New Roblox Game
 
-1. Create a new private repository under `SimiaCryptus/<slug>` initialized from the Luau + Rokit template.
+1. Create a new repository under `SimiaCryptus/<slug>` initialized from the Luau + Rokit template.
 2. Add `entry.json`, `COGNOTIK.md`, `fixup.sh`, `validate.sh`, and `deploy.sh` conforming to [`docs/standards.md`](./standards.md).
 3. Mount it in `Roblox/`:
    ```bash

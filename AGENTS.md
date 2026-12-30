@@ -4,7 +4,7 @@ This repository is the catalog, standards hub, and submodule orchestrator for al
 
 ## Architecture
 
-- Each game lives in its own standalone private Git repository (`SimiaCryptus/<slug>`) mounted as a submodule directly under `<slug>/`.
+- Each game lives in its own standalone Git repository (`SimiaCryptus/<slug>`) mounted as a submodule directly under `<slug>/`.
 - `<slug>/entry.json` is the **source of truth** for catalog metadata. Never hand-edit `manifest.json` or `llms.txt`; always regenerate them with `npm run build`.
 - Every game repository carries its own `AGENTS.md` with Luau `--!strict`, Rokit, Rojo, Selene, StyLua, and Lune rules. Read the game's `AGENTS.md` before modifying code inside a submodule.
 
