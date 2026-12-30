@@ -10,6 +10,7 @@ local Types = require("./Types")
 local Simulation = {}
 
 local MAX_SUBSTEP_MINUTES = 0.5
+local MIN_DRIVE_DISTANCE_STUDS = 140
 
 local MEAL_MENUS: { string } = {
 	"avocado toast & espresso",
@@ -127,8 +128,76 @@ local function occupyStation(city: Types.City, citizen: Types.Citizen, station: 
 		z = station.position.z,
 	}
 	citizen.facingYawDeg = station.facingYawDeg
+	citizen.travelMode = "None"
+	citizen.isDriving = false
 	citizen.pathNodeIds = {}
 	citizen.pathIndex = 1
+	citizen.drivePathNodeIds = {}
+	citizen.drivePathIndex = 1
+end
+
+local function releaseCarParkingSpot(city: Types.City, car: Types.Car)
+	local spotId = car.parkedSpotId
+	if spotId ~= nil then
+		local spot = city.parkingSpotsById[spotId]
+		if spot ~= nil and spot.occupantCarId == car.id then
+			spot.occupantCarId = nil
+		end
+		car.parkedSpotId = nil
+	end
+end
+
+local function parkCarAtSpot(city: Types.City, car: Types.Car, spot: Types.ParkingSpot)
+	releaseCarParkingSpot(city, car)
+	spot.occupantCarId = car.id
+	car.parkedSpotId = spot.id
+	car.currentBuildingId = spot.buildingId
+	car.currentRoadNodeId = spot.roadNodeId
+	car.isMoving = false
+	car.isBraking = false
+	car.position = {
+		x = spot.position.x,
+		y = spot.position.y,
+		z = spot.position.z,
+	}
+	car.facingYawDeg = spot.facingYawDeg
+end
+
+local function chooseParkingSpotForBuilding(
+	city: Types.City,
+	buildingId: string,
+	carId: string
+): Types.ParkingSpot?
+	local bldg = city.buildingsById[buildingId]
+	if bldg ~= nil then
+		for _, spotId in bldg.parkingSpotIds do
+			local spot = city.parkingSpotsById[spotId]
+			if spot ~= nil and (spot.occupantCarId == nil or spot.occupantCarId == carId) then
+				return spot
+			end
+		end
+	end
+	-- Find nearest free curbside spot in town
+	local refPos = if bldg ~= nil then bldg.center else { x = 0, y = 0, z = 0 }
+	local bestSpot: Types.ParkingSpot? = nil
+	local bestDist = math.huge
+	for _, spot in city.parkingSpots do
+		if spot.occupantCarId == nil or spot.occupantCarId == carId then
+			local d = Navigation.distanceXZ(refPos, spot.position)
+			if d < bestDist then
+				bestDist = d
+				bestSpot = spot
+			end
+		end
+	end
+	if bestSpot ~= nil then
+		return bestSpot
+	end
+	-- Ultimate fallback: first spot on destination building
+	if bldg ~= nil and #bldg.parkingSpotIds > 0 then
+		return city.parkingSpotsById[bldg.parkingSpotIds[1]]
+	end
+	return city.parkingSpots[1]
 end
 
 local function isInWorkWindow(citizen: Types.Citizen, minuteOfDay: number): boolean
@@ -163,20 +232,93 @@ local function ensureCurrentNodeValid(city: Types.City, citizen: Types.Citizen)
 	end
 end
 
-local function setRouteToStation(city: Types.City, citizen: Types.Citizen, station: Types.Station)
+-- Plans either a pedestrian route OR a multi-modal car route (WalkToCar -> Driving -> WalkFromCar)
+local function setRouteToStation(
+	sim: Types.SimulationState,
+	citizen: Types.Citizen,
+	station: Types.Station
+): boolean
+	local city = sim.city
+	citizen.targetStationId = station.id
+	citizen.targetBuildingId = station.buildingId
+
+	local carId = citizen.carId
+	local car = if citizen.hasCar and carId ~= nil then sim.carsById[carId] else nil
+
+	-- Case 1: Citizen is ALREADY driving their car right now (e.g. mid-commute redirect or emergency!)
+	if citizen.isDriving and car ~= nil then
+		local destSpot = chooseParkingSpotForBuilding(city, station.buildingId, car.id)
+		if destSpot ~= nil then
+			local startRoadId = if city.roadNodes[car.currentRoadNodeId] ~= nil
+				then car.currentRoadNodeId
+				else Navigation.findNearestRoadNodeId(city.roadNodes, car.position)
+			local roadPath, _ =
+				Navigation.findRoadPath(city.roadNodes, startRoadId, destSpot.roadNodeId)
+			citizen.travelMode = "Driving"
+			citizen.destinationParkingSpotId = destSpot.id
+			citizen.drivePathNodeIds = roadPath
+			citizen.drivePathIndex = 1
+			citizen.pathNodeIds = {}
+			citizen.pathIndex = 1
+			return true
+		end
+	end
+
+	-- Case 2: Citizen is on foot; compare pedestrian walk vs walking to parked car & driving
 	ensureCurrentNodeValid(city, citizen)
 	local startNodeId = Navigation.findNearestNodeId(city.navNodes, citizen.position)
 	if startNodeId ~= "" then
 		citizen.currentNodeId = startNodeId
 	end
-	local path, _ = Navigation.findPath(city.navNodes, citizen.currentNodeId, station.nodeId)
-	citizen.targetStationId = station.id
-	citizen.targetBuildingId = station.buildingId
-	citizen.pathNodeIds = path
+
+	local pedPath, pedDist =
+		Navigation.findPath(city.navNodes, citizen.currentNodeId, station.nodeId)
+	local currentBldgId = currentBuildingIdOfCitizen(city, citizen)
+
+	if
+		car ~= nil
+		and car.parkedSpotId ~= nil
+		and station.buildingId ~= currentBldgId
+		and pedDist >= MIN_DRIVE_DISTANCE_STUDS
+	then
+		local carSpot = city.parkingSpotsById[car.parkedSpotId]
+		local destSpot = chooseParkingSpotForBuilding(city, station.buildingId, car.id)
+		if carSpot ~= nil and destSpot ~= nil and carSpot.id ~= destSpot.id then
+			local walkToCarPath, walkToCarDist =
+				Navigation.findPath(city.navNodes, citizen.currentNodeId, carSpot.sidewalkNodeId)
+			if #walkToCarPath > 0 and walkToCarDist < pedDist * 0.72 then
+				local roadPath, roadCost =
+					Navigation.findRoadPath(city.roadNodes, carSpot.roadNodeId, destSpot.roadNodeId)
+				if #roadPath > 0 and roadCost < math.huge then
+					citizen.travelMode = "WalkToCar"
+					citizen.isDriving = false
+					citizen.destinationParkingSpotId = destSpot.id
+					citizen.pathNodeIds = walkToCarPath
+					citizen.pathIndex = 1
+					citizen.drivePathNodeIds = roadPath
+					citizen.drivePathIndex = 1
+					return true
+				end
+			end
+		end
+	end
+
+	-- Default: Pedestrian sidewalk & staircase travel
+	citizen.travelMode = "Walking"
+	citizen.isDriving = false
+	citizen.destinationParkingSpotId = nil
+	citizen.pathNodeIds = pedPath
 	citizen.pathIndex = 1
+	citizen.drivePathNodeIds = {}
+	citizen.drivePathIndex = 1
+	return false
 end
 
-local function advanceMovement(city: Types.City, citizen: Types.Citizen, dtMinutes: number): boolean
+local function advancePedestrianPath(
+	city: Types.City,
+	citizen: Types.Citizen,
+	dtMinutes: number
+): boolean
 	if #citizen.pathNodeIds == 0 or citizen.pathIndex > #citizen.pathNodeIds then
 		return true
 	end
@@ -214,13 +356,222 @@ local function advanceMovement(city: Types.City, citizen: Types.Citizen, dtMinut
 	return citizen.pathIndex > #citizen.pathNodeIds
 end
 
+local function computeTrafficSpeedMultiplier(sim: Types.SimulationState, car: Types.Car): number
+	local yawRad = math.rad(car.facingYawDeg)
+	-- Forward direction in Roblox (-sin(yaw), -cos(yaw))
+	local fwdX = -math.sin(yawRad)
+	local fwdZ = -math.cos(yawRad)
+
+	local minSpeedMult = 1.0
+	for _, other in sim.cars do
+		if other.id ~= car.id and other.isMoving then
+			local dx = other.position.x - car.position.x
+			local dz = other.position.z - car.position.z
+			local distSq = dx * dx + dz * dz
+			if distSq > 0.01 and distSq < 256 then -- within 16 studs
+				local ahead = dx * fwdX + dz * fwdZ
+				local lateral = math.abs(-dx * fwdZ + dz * fwdX)
+				if ahead > 1.5 and ahead < 16 and lateral < 3.4 then
+					-- Check other car is travelling in roughly the same lane direction
+					local otherRad = math.rad(other.facingYawDeg)
+					local otherFwdX = -math.sin(otherRad)
+					local otherFwdZ = -math.cos(otherRad)
+					local headingDot = fwdX * otherFwdX + fwdZ * otherFwdZ
+					if headingDot > 0.55 then
+						if ahead < 9.5 then
+							minSpeedMult = math.min(minSpeedMult, 0.18)
+						else
+							minSpeedMult = math.min(minSpeedMult, 0.5)
+						end
+					end
+				end
+			end
+		end
+	end
+	return minSpeedMult
+end
+
+local function advanceCarPath(
+	sim: Types.SimulationState,
+	citizen: Types.Citizen,
+	car: Types.Car,
+	dtMinutes: number
+): boolean
+	local city = sim.city
+	if #citizen.drivePathNodeIds == 0 or citizen.drivePathIndex > #citizen.drivePathNodeIds then
+		return true
+	end
+
+	local speedMult = computeTrafficSpeedMultiplier(sim, car)
+	car.isMoving = true
+	car.isBraking = (speedMult < 0.8)
+
+	local remaining = car.speedStudsPerSimMinute * speedMult * dtMinutes
+	while remaining > 0 and citizen.drivePathIndex <= #citizen.drivePathNodeIds do
+		local nodeId = citizen.drivePathNodeIds[citizen.drivePathIndex]
+		local node = city.roadNodes[nodeId]
+		if node == nil then
+			citizen.drivePathIndex += 1
+		else
+			local dist = Navigation.distanceXZ(car.position, node.position)
+			if dist > 0.05 then
+				car.facingYawDeg = Navigation.yawDegreesBetween(car.position, node.position)
+			end
+			if dist <= remaining then
+				car.position = {
+					x = node.position.x,
+					y = 0,
+					z = node.position.z,
+				}
+				car.currentRoadNodeId = node.id
+				remaining -= dist
+				citizen.drivePathIndex += 1
+			else
+				local ratio = remaining / dist
+				car.position = {
+					x = car.position.x + (node.position.x - car.position.x) * ratio,
+					y = 0,
+					z = car.position.z + (node.position.z - car.position.z) * ratio,
+				}
+				remaining = 0
+			end
+		end
+	end
+
+	citizen.position = {
+		x = car.position.x,
+		y = car.position.y,
+		z = car.position.z,
+	}
+	citizen.facingYawDeg = car.facingYawDeg
+	return citizen.drivePathIndex > #citizen.drivePathNodeIds
+end
+
+local function advanceTravel(
+	sim: Types.SimulationState,
+	citizen: Types.Citizen,
+	dtMinutes: number
+): boolean
+	local city = sim.city
+	local carId = citizen.carId
+	local car = if carId ~= nil then sim.carsById[carId] else nil
+
+	if citizen.travelMode == "WalkToCar" then
+		local reachedCar = advancePedestrianPath(city, citizen, dtMinutes)
+		if reachedCar then
+			if car ~= nil then
+				releaseCarParkingSpot(city, car)
+				car.isMoving = true
+				car.isBraking = false
+				citizen.isDriving = true
+				citizen.travelMode = "Driving"
+				citizen.dailyStats.carTripsToday += 1
+				citizen.position = {
+					x = car.position.x,
+					y = car.position.y,
+					z = car.position.z,
+				}
+				citizen.facingYawDeg = car.facingYawDeg
+				return false
+			else
+				-- Fallback to walking if car missing
+				local targetSt = if citizen.targetStationId ~= nil
+					then city.stationsById[citizen.targetStationId]
+					else nil
+				if targetSt ~= nil then
+					local path, _ =
+						Navigation.findPath(city.navNodes, citizen.currentNodeId, targetSt.nodeId)
+					citizen.travelMode = "Walking"
+					citizen.pathNodeIds = path
+					citizen.pathIndex = 1
+					return false
+				end
+				return true
+			end
+		end
+		return false
+	elseif citizen.travelMode == "Driving" then
+		if car == nil then
+			citizen.isDriving = false
+			citizen.travelMode = "Walking"
+			return advancePedestrianPath(city, citizen, dtMinutes)
+		end
+
+		local reachedCurb = advanceCarPath(sim, citizen, car, dtMinutes)
+		if reachedCurb then
+			-- Park car cleanly at destination curbside parking spot
+			local destBldgId = citizen.targetBuildingId
+				or car.currentBuildingId
+				or city.buildings[1].id
+			local finalSpot: Types.ParkingSpot? = nil
+			if citizen.destinationParkingSpotId ~= nil then
+				local candidate = city.parkingSpotsById[citizen.destinationParkingSpotId]
+				if
+					candidate ~= nil
+					and (candidate.occupantCarId == nil or candidate.occupantCarId == car.id)
+				then
+					finalSpot = candidate
+				end
+			end
+			if finalSpot == nil then
+				finalSpot = chooseParkingSpotForBuilding(city, destBldgId, car.id)
+			end
+
+			local walkStartNodeId: string
+			if finalSpot ~= nil then
+				parkCarAtSpot(city, car, finalSpot)
+				walkStartNodeId = finalSpot.sidewalkNodeId
+				local swNode = city.navNodes[walkStartNodeId]
+				if swNode ~= nil then
+					citizen.position = {
+						x = swNode.position.x,
+						y = swNode.position.y,
+						z = swNode.position.z,
+					}
+				end
+			else
+				car.isMoving = false
+				car.isBraking = false
+				walkStartNodeId = Navigation.findNearestNodeId(city.navNodes, car.position)
+			end
+
+			citizen.isDriving = false
+			citizen.currentNodeId = walkStartNodeId
+			local targetSt = if citizen.targetStationId ~= nil
+				then city.stationsById[citizen.targetStationId]
+				else nil
+			if targetSt ~= nil then
+				local walkInPath, _ =
+					Navigation.findPath(city.navNodes, citizen.currentNodeId, targetSt.nodeId)
+				citizen.travelMode = "WalkFromCar"
+				citizen.pathNodeIds = walkInPath
+				citizen.pathIndex = 1
+				return #walkInPath == 0
+			end
+			citizen.travelMode = "None"
+			return true
+		end
+		return false
+	else
+		-- "Walking", "WalkFromCar", or "None"
+		local arrived = advancePedestrianPath(city, citizen, dtMinutes)
+		if arrived then
+			citizen.travelMode = "None"
+		end
+		return arrived
+	end
+end
+
 local function chooseBestToilet(
 	sim: Types.SimulationState,
 	citizen: Types.Citizen
 ): (Types.Station?, Types.Station?)
 	local city = sim.city
-	ensureCurrentNodeValid(city, citizen)
-	local currentBldgId = currentBuildingIdOfCitizen(city, citizen)
+	local searchPos = citizen.position
+	local searchNodeId = Navigation.findNearestNodeId(city.navNodes, searchPos)
+	local currentBldgId = if not citizen.isDriving
+		then currentBuildingIdOfCitizen(city, citizen)
+		else nil
 
 	local bestFree: Types.Station? = nil
 	local bestFreeScore = math.huge
@@ -230,26 +581,46 @@ local function chooseBestToilet(
 
 	for _, st in city.stations do
 		if st.kind == "Toilet" then
-			local _, dist = Navigation.findPath(city.navNodes, citizen.currentNodeId, st.nodeId)
-			if dist < fallbackClosestDist then
-				fallbackClosestDist = dist
-				fallbackClosest = st
-			end
+			local bldg = city.buildingsById[st.buildingId]
+			-- Don't enter strangers' private homes for restroom; use own home, own workplace, cafes, or public restrooms
+			local isAllowed = (st.buildingId == citizen.homeBuildingId)
+				or (st.buildingId == citizen.workBuildingId)
+				or (
+					bldg ~= nil
+					and (
+						bldg.kind == "Cafe"
+						or bldg.kind == "PublicRestroom"
+						or bldg.kind == "Plaza"
+					)
+				)
 
-			local isFree = (st.occupantId == nil or st.occupantId == citizen.id)
-			if not isFree then
+			if isAllowed then
+				local dist = Navigation.distance(searchPos, st.position)
 				if currentBldgId ~= nil and st.buildingId == currentBldgId then
-					occupiedLocal = st
+					local _, pathDist = Navigation.findPath(city.navNodes, searchNodeId, st.nodeId)
+					dist = pathDist
 				end
-			else
-				local sameBldgBonus = if currentBldgId ~= nil
-						and st.buildingId == currentBldgId
-					then -18
-					else 0
-				local score = dist + sameBldgBonus
-				if score < bestFreeScore then
-					bestFreeScore = score
-					bestFree = st
+
+				if dist < fallbackClosestDist then
+					fallbackClosestDist = dist
+					fallbackClosest = st
+				end
+
+				local isFree = (st.occupantId == nil or st.occupantId == citizen.id)
+				if not isFree then
+					if currentBldgId ~= nil and st.buildingId == currentBldgId then
+						occupiedLocal = st
+					end
+				else
+					local sameBldgBonus = if currentBldgId ~= nil
+							and st.buildingId == currentBldgId
+						then -35
+						else 0
+					local score = dist + sameBldgBonus
+					if score < bestFreeScore then
+						bestFreeScore = score
+						bestFree = st
+					end
 				end
 			end
 		end
@@ -266,8 +637,11 @@ local function chooseBestDiningSpot(
 	citizen: Types.Citizen
 ): (Types.Station?, Types.Station?)
 	local city = sim.city
-	ensureCurrentNodeValid(city, citizen)
-	local currentBldgId = currentBuildingIdOfCitizen(city, citizen)
+	local searchPos = citizen.position
+	local searchNodeId = Navigation.findNearestNodeId(city.navNodes, searchPos)
+	local currentBldgId = if not citizen.isDriving
+		then currentBuildingIdOfCitizen(city, citizen)
+		else nil
 
 	local bestFree: Types.Station? = nil
 	local bestFreeScore = math.huge
@@ -278,7 +652,6 @@ local function chooseBestDiningSpot(
 	for _, st in city.stations do
 		if st.kind == "Dining" then
 			local bldg = city.buildingsById[st.buildingId]
-			-- Citizens don't walk into strangers' private apartments to eat—only their own home, their own workplace, Cafes, or Public Plaza tables!
 			local isAllowed = (st.buildingId == citizen.homeBuildingId)
 				or (st.buildingId == citizen.workBuildingId)
 				or (
@@ -291,7 +664,12 @@ local function chooseBestDiningSpot(
 				)
 
 			if isAllowed then
-				local _, dist = Navigation.findPath(city.navNodes, citizen.currentNodeId, st.nodeId)
+				local dist = Navigation.distance(searchPos, st.position)
+				if currentBldgId ~= nil and st.buildingId == currentBldgId then
+					local _, pathDist = Navigation.findPath(city.navNodes, searchNodeId, st.nodeId)
+					dist = pathDist
+				end
+
 				if dist < fallbackClosestDist then
 					fallbackClosestDist = dist
 					fallbackClosest = st
@@ -305,9 +683,9 @@ local function chooseBestDiningSpot(
 				else
 					local sameBldgBonus = if currentBldgId ~= nil
 							and st.buildingId == currentBldgId
-						then -22
+						then -28
 						else 0
-					local cafeBonus = if bldg ~= nil and bldg.kind == "Cafe" then -14 else 0
+					local cafeBonus = if bldg ~= nil and bldg.kind == "Cafe" then -16 else 0
 					local score = dist + sameBldgBonus + cafeBonus
 					if score < bestFreeScore then
 						bestFreeScore = score
@@ -371,14 +749,15 @@ local function beginSeekingToilet(
 	citizen.resumeActivity = resumeAfter
 	citizen.activity = "SeekingToilet"
 	citizen.waitRetryMinutes = 0
-	setRouteToStation(city, citizen, chosenToilet)
+	local willDrive = setRouteToStation(sim, citizen, chosenToilet)
+	local modeVerb = if willDrive then "driving to" else "heading to"
 
 	local prefix = if isInterrupt then "INTERRUPT: " else ""
 	pushLog(
 		sim,
 		citizen,
 		if isInterrupt then "Interrupt" else "Toilet",
-		string.format("%s%s -> heading to %s", prefix, reason, chosenToilet.label),
+		string.format("%s%s -> %s %s", prefix, reason, modeVerb, chosenToilet.label),
 		isInterrupt,
 		true
 	)
@@ -411,7 +790,7 @@ local function beginSeekingFood(
 			citizen,
 			"Detour",
 			string.format(
-				"%s taken by %s -> walking to %s",
+				"%s taken by %s -> heading to %s",
 				occupiedLocal.label,
 				occupantName,
 				chosenTable.label
@@ -431,14 +810,15 @@ local function beginSeekingFood(
 	citizen.resumeActivity = resumeAfter
 	citizen.activity = "SeekingFood"
 	citizen.waitRetryMinutes = 0
-	setRouteToStation(city, citizen, chosenTable)
+	local willDrive = setRouteToStation(sim, citizen, chosenTable)
+	local modeVerb = if willDrive then "driving to" else "walking to"
 
 	local prefix = if isInterrupt then "INTERRUPT: " else ""
 	pushLog(
 		sim,
 		citizen,
 		if isInterrupt then "Interrupt" else "Food",
-		string.format("%s%s -> heading to %s", prefix, reason, chosenTable.label),
+		string.format("%s%s -> %s %s", prefix, reason, modeVerb, chosenTable.label),
 		isInterrupt,
 		true
 	)
@@ -451,18 +831,29 @@ local function beginCommuteToWork(sim: Types.SimulationState, citizen: Types.Cit
 	releaseStation(city, citizen)
 	citizen.activity = "CommutingToWork"
 	citizen.interruptReason = nil
-	setRouteToStation(city, citizen, workStation)
+	local willDrive = setRouteToStation(sim, citizen, workStation)
 
 	local destName = if workBldg ~= nil then workBldg.name else workStation.label
 	local extra = if note ~= nil and #note > 0 then " (" .. note .. ")" else ""
-	pushLog(
-		sim,
-		citizen,
-		"Commute",
-		string.format("Commuting to %s%s", destName, extra),
-		false,
-		true
-	)
+	if willDrive and citizen.carId ~= nil then
+		pushLog(
+			sim,
+			citizen,
+			"Drive",
+			string.format("Driving %s to %s%s", citizen.carId, destName, extra),
+			false,
+			true
+		)
+	else
+		pushLog(
+			sim,
+			citizen,
+			"Commute",
+			string.format("Walking to %s%s", destName, extra),
+			false,
+			true
+		)
+	end
 end
 
 local function beginWorkingAtDesk(sim: Types.SimulationState, citizen: Types.Citizen)
@@ -509,10 +900,21 @@ local function beginCommuteHome(
 	releaseStation(city, citizen)
 	citizen.activity = "CommutingHome"
 	citizen.interruptReason = nil
-	setRouteToStation(city, citizen, homeStation)
+	local willDrive = setRouteToStation(sim, citizen, homeStation)
 
 	local homeName = if homeBldg ~= nil then homeBldg.name else homeStation.label
-	pushLog(sim, citizen, "Commute", string.format("Heading home to %s", homeName), false, true)
+	if willDrive and citizen.carId ~= nil then
+		pushLog(
+			sim,
+			citizen,
+			"Drive",
+			string.format("Driving %s home to %s", citizen.carId, homeName),
+			false,
+			true
+		)
+	else
+		pushLog(sim, citizen, "Commute", string.format("Walking home to %s", homeName), false, true)
+	end
 end
 
 local function beginSleeping(sim: Types.SimulationState, citizen: Types.Citizen)
@@ -553,22 +955,36 @@ local function routeToScheduleDefault(
 )
 	local city = sim.city
 	local now = sim.minuteOfDay
-	local currentBldgId = currentBuildingIdOfCitizen(city, citizen)
+	local currentBldgId = if not citizen.isDriving
+		then currentBuildingIdOfCitizen(city, citizen)
+		else nil
 
 	if isInWorkWindow(citizen, now) then
-		if currentBldgId == citizen.workBuildingId then
+		local workSt = city.stationsById[citizen.workStationId]
+		if
+			currentBldgId == citizen.workBuildingId
+			and Navigation.distance(citizen.position, workSt.position) < 4
+		then
 			beginWorkingAtDesk(sim, citizen)
 		else
 			beginCommuteToWork(sim, citizen, reasonTag)
 		end
 	elseif isInSleepWindow(citizen, now) or citizen.needs.fatigue >= 93 then
-		if currentBldgId == citizen.homeBuildingId then
+		local bedSt = city.stationsById[citizen.bedStationId]
+		if
+			currentBldgId == citizen.homeBuildingId
+			and Navigation.distance(citizen.position, bedSt.position) < 4
+		then
 			beginSleeping(sim, citizen)
 		else
 			beginCommuteHome(sim, citizen, true)
 		end
 	else
-		if currentBldgId == citizen.homeBuildingId then
+		local loungeSt = city.stationsById[citizen.homeLoungeStationId]
+		if
+			currentBldgId == citizen.homeBuildingId
+			and Navigation.distance(citizen.position, loungeSt.position) < 4
+		then
 			beginRelaxingAtHome(sim, citizen)
 		else
 			beginCommuteHome(sim, citizen, false)
@@ -596,11 +1012,12 @@ local function handleMidnightRollover(sim: Types.SimulationState)
 			then table.concat(citizen.dailyStats.milestonesOrder, " -> ")
 			else "None"
 		citizen.yesterdaySummary = string.format(
-			"Day %d: Worked %s, Ate %dx, Pooped %dx, Order: [%s]",
+			"Day %d: Worked %s, Ate %dx, Pooped %dx, Drove %dx, Order: [%s]",
 			sim.day - 1,
 			TimeUtil.formatDuration(citizen.dailyStats.workMinutesToday),
 			citizen.dailyStats.mealCountToday,
 			citizen.dailyStats.poopCountToday,
+			citizen.dailyStats.carTripsToday,
 			orderStr
 		)
 
@@ -614,6 +1031,7 @@ local function handleMidnightRollover(sim: Types.SimulationState)
 			mealCountToday = 0,
 			poopCountToday = 0,
 			cameHomeCount = 0,
+			carTripsToday = 0,
 			sleepMinutesToday = 0,
 			detoursToday = 0,
 			interruptsToday = 0,
@@ -630,6 +1048,7 @@ local function handleMidnightRollover(sim: Types.SimulationState)
 			elseif citizen.activity == "SeekingFood" then "Food"
 			elseif citizen.activity == "Pooping" then "Poop"
 			elseif citizen.activity == "SeekingToilet" then "Toilet"
+			elseif citizen.isDriving then "Drive"
 			elseif
 				citizen.activity == "CommutingToWork" or citizen.activity == "CommutingHome"
 			then "Commute"
@@ -658,7 +1077,7 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 	local city = sim.city
 	local now = sim.minuteOfDay
 
-	-- 1. Update biological needs (fatigue, hunger, bowel)
+	-- 1. Update biological needs
 	if citizen.activity == "Sleeping" then
 		citizen.needs.fatigue =
 			math.max(0, citizen.needs.fatigue - citizen.sleepRecoveryPerMinute * dt)
@@ -689,13 +1108,17 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 		citizen.needs.bowel = math.min(100, citizen.needs.bowel + citizen.bowelRatePerMinute * dt)
 	end
 
-	-- 2A. Emergency bowel interrupt (highest priority: preempts anything except active toilet use or mid-bite meal)
+	-- 2A. Emergency bowel interrupt
 	if
 		citizen.needs.bowel >= citizen.emergencyBowelThreshold
 		and citizen.activity ~= "SeekingToilet"
 		and citizen.activity ~= "Pooping"
 		and citizen.activity ~= "Eating"
 	then
+		if citizen.activity == "Sleeping" then
+			citizen.dailyStats.wokeUpCount += 1
+			recordMilestone(citizen, "WakeUp")
+		end
 		local resumeTarget: Types.ActivityKind = if citizen.activity == "WakingUp"
 			then "RelaxingAtHome"
 			else citizen.activity
@@ -708,7 +1131,7 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 		return
 	end
 
-	-- 2B. Emergency hunger/starving interrupt (preempts sleep, work, commuting, or lounging, never mid-bathroom!)
+	-- 2B. Emergency hunger interrupt
 	if
 		citizen.needs.hunger >= citizen.emergencyHungerThreshold
 		and citizen.activity ~= "SeekingFood"
@@ -716,6 +1139,10 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 		and citizen.activity ~= "SeekingToilet"
 		and citizen.activity ~= "Pooping"
 	then
+		if citizen.activity == "Sleeping" then
+			citizen.dailyStats.wokeUpCount += 1
+			recordMilestone(citizen, "WakeUp")
+		end
 		local resumeTarget: Types.ActivityKind = if citizen.activity == "WakingUp"
 			then "RelaxingAtHome"
 			else citizen.activity
@@ -728,7 +1155,7 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 		return
 	end
 
-	-- 3. Activity state transitions
+	-- 3. Activity state machine
 	if citizen.activity == "Sleeping" then
 		local shouldStayAsleep = isInSleepWindow(citizen, now)
 		if not shouldStayAsleep and citizen.needs.fatigue < 70 then
@@ -819,7 +1246,7 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 			elseif inWork then
 				beginCommuteToWork(sim, citizen, nil)
 			else
-				beginRelaxingAtHome(sim, citizen)
+				beginCommuteHome(sim, citizen, false)
 			end
 		end
 	elseif citizen.activity == "CommutingToWork" then
@@ -827,14 +1254,13 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 			beginCommuteHome(sim, citizen, isInSleepWindow(citizen, now))
 			return
 		end
-		local arrived = advanceMovement(city, citizen, dt)
+		local arrived = advanceTravel(sim, citizen, dt)
 		if arrived then
 			beginWorkingAtDesk(sim, citizen)
 		end
 	elseif citizen.activity == "Working" then
 		citizen.dailyStats.workMinutesToday += dt
 
-		-- Check if shift ended
 		if not isInWorkWindow(citizen, now) then
 			releaseStation(city, citizen)
 			if citizen.needs.bowel >= citizen.comfortBowelThreshold then
@@ -865,7 +1291,6 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 			return
 		end
 
-		-- Mid-shift lunch break when hungry!
 		if
 			citizen.proactiveMealDoneShiftDay ~= sim.day
 			and citizen.needs.hunger >= citizen.comfortHungerThreshold + 8
@@ -888,7 +1313,6 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 			return
 		end
 
-		-- Non-workaholics take a proactive bathroom break mid-shift when moderately urgent
 		if
 			not hasTrait(citizen, "Workaholic")
 			and citizen.proactivePoopDoneShiftDay ~= sim.day
@@ -912,13 +1336,13 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 			if citizen.waitRetryMinutes <= 0 then
 				local chosen, _ = chooseBestDiningSpot(sim, citizen)
 				if chosen ~= nil then
-					setRouteToStation(city, citizen, chosen)
+					setRouteToStation(sim, citizen, chosen)
 				end
 			end
 			return
 		end
 
-		local arrived = advanceMovement(city, citizen, dt)
+		local arrived = advanceTravel(sim, citizen, dt)
 		if arrived then
 			local targetId = citizen.targetStationId
 			local tableSpot = if targetId ~= nil then city.stationsById[targetId] else nil
@@ -959,7 +1383,7 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 						),
 						false
 					)
-					setRouteToStation(city, citizen, altTable)
+					setRouteToStation(sim, citizen, altTable)
 				else
 					citizen.waitRetryMinutes = 2.0
 				end
@@ -969,7 +1393,6 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 		citizen.actionRemainingMinutes -= dt
 		if citizen.actionRemainingMinutes <= 0 then
 			citizen.needs.hunger = 0
-			-- Digestion boosts bowel need!
 			citizen.needs.bowel = math.min(100, citizen.needs.bowel + citizen.mealBowelBoost)
 			releaseStation(city, citizen)
 			citizen.interruptReason = nil
@@ -1000,13 +1423,13 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 			if citizen.waitRetryMinutes <= 0 then
 				local chosen, _ = chooseBestToilet(sim, citizen)
 				if chosen ~= nil then
-					setRouteToStation(city, citizen, chosen)
+					setRouteToStation(sim, citizen, chosen)
 				end
 			end
 			return
 		end
 
-		local arrived = advanceMovement(city, citizen, dt)
+		local arrived = advanceTravel(sim, citizen, dt)
 		if arrived then
 			local targetId = citizen.targetStationId
 			local toilet = if targetId ~= nil then city.stationsById[targetId] else nil
@@ -1043,7 +1466,7 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 						),
 						false
 					)
-					setRouteToStation(city, citizen, altToilet)
+					setRouteToStation(sim, citizen, altToilet)
 				else
 					citizen.waitRetryMinutes = 2.0
 				end
@@ -1079,7 +1502,7 @@ local function stepCitizen(sim: Types.SimulationState, citizen: Types.Citizen, d
 			end
 		end
 	elseif citizen.activity == "CommutingHome" then
-		local arrived = advanceMovement(city, citizen, dt)
+		local arrived = advanceTravel(sim, citizen, dt)
 		if arrived then
 			citizen.dailyStats.cameHomeCount += 1
 			recordMilestone(citizen, "ComeHome")
@@ -1218,13 +1641,18 @@ function Simulation.new(config: Types.SimulationConfig): Types.SimulationState
 	local startMinute = if config.startMinuteOfDay ~= nil
 		then TimeUtil.normalizeMinute(config.startMinuteOfDay)
 		else 390 -- 06:30 AM default
-	local requestedPop = if config.population ~= nil then config.population else 24
-	local citizens =
+	local requestedPop = if config.population ~= nil then config.population else 44
+	local citizens, cars =
 		CitizenGenerator.generate(city, config.seed, requestedPop, startMinute, config.friends)
 
 	local citizensById: { [string]: Types.Citizen } = {}
 	for _, c in citizens do
 		citizensById[c.id] = c
+	end
+
+	local carsById: { [string]: Types.Car } = {}
+	for _, car in cars do
+		carsById[car.id] = car
 	end
 
 	return {
@@ -1235,6 +1663,8 @@ function Simulation.new(config: Types.SimulationConfig): Types.SimulationState
 		city = city,
 		citizens = citizens,
 		citizensById = citizensById,
+		cars = cars,
+		carsById = carsById,
 	}
 end
 
@@ -1289,6 +1719,12 @@ function Simulation.applyFriends(
 			citizen.friendUserId = f.userId
 			citizen.friendUsername = f.username
 			citizen.displayName = if #f.displayName > 0 then f.displayName else f.username
+			if citizen.carId ~= nil then
+				local car = sim.carsById[citizen.carId]
+				if car ~= nil then
+					car.ownerName = citizen.displayName
+				end
+			end
 			table.insert(updated, citizen)
 		end
 	end
@@ -1343,6 +1779,7 @@ function Simulation.captureRenderSnapshots(
 			displayName = c.displayName,
 			origin = c.origin,
 			activity = c.activity,
+			isDriving = c.isDriving,
 			position = { x = c.position.x, y = c.position.y, z = c.position.z },
 			facingYawDeg = c.facingYawDeg,
 			hunger = c.needs.hunger,

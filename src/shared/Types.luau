@@ -20,6 +20,7 @@ export type Station = {
 	id: string,
 	buildingId: string,
 	kind: StationKind,
+	floor: number,
 	label: string,
 	position: Vec3,
 	facingYawDeg: number,
@@ -27,10 +28,28 @@ export type Station = {
 	occupantId: string?,
 }
 
+export type ParkingSpot = {
+	id: string,
+	buildingId: string,
+	position: Vec3,
+	facingYawDeg: number,
+	roadNodeId: string,
+	sidewalkNodeId: string,
+	occupantCarId: string?,
+}
+
+export type RoadNode = {
+	id: string,
+	position: Vec3,
+	neighbors: { string },
+}
+
 export type Building = {
 	id: string,
 	name: string,
 	kind: BuildingKind,
+	stories: number,
+	floorHeight: number,
 	blockRow: number,
 	blockCol: number,
 	lotLabel: string,
@@ -41,12 +60,14 @@ export type Building = {
 	frontageNodeId: string,
 	doorNodeId: string,
 	interiorNodeId: string,
+	roadNodeId: string,
+	parkingSpotIds: { string },
 	wallColor: Rgb,
 	accentColor: Rgb,
 	stationIds: { string },
 }
 
-export type NavNodeKind = "Corner" | "Frontage" | "Door" | "Interior" | "Station"
+export type NavNodeKind = "Corner" | "Frontage" | "Door" | "Interior" | "Stair" | "Station"
 
 export type NavNode = {
 	id: string,
@@ -69,6 +90,8 @@ export type BlockPlot = {
 	center: Vec3,
 	size: Vec3,
 	isPlaza: boolean,
+	hasPocketPark: boolean,
+	pocketParkSide: ("North" | "South")?,
 }
 
 export type CityConfig = {
@@ -85,6 +108,7 @@ export type City = {
 	gridCols: number,
 	blockSize: number,
 	roadWidth: number,
+	floorHeight: number,
 	worldWidth: number,
 	worldDepth: number,
 	spawnPosition: Vec3,
@@ -94,7 +118,10 @@ export type City = {
 	buildingsById: { [string]: Building },
 	stations: { Station },
 	stationsById: { [string]: Station },
+	parkingSpots: { ParkingSpot },
+	parkingSpotsById: { [string]: ParkingSpot },
 	navNodes: { [string]: NavNode },
+	roadNodes: { [string]: RoadNode },
 }
 
 export type ShiftArchetype = "EarlyBird" | "NineToFive" | "SwingShift" | "NightOwl"
@@ -130,6 +157,8 @@ export type ActivityKind =
 	| "CommutingHome"
 	| "RelaxingAtHome"
 
+export type TravelMode = "None" | "Walking" | "WalkToCar" | "Driving" | "WalkFromCar"
+
 export type CitizenTrait =
 	"MorningCoffee"
 	| "HeavySleeper"
@@ -142,6 +171,7 @@ export type CitizenTrait =
 export type LogCategory =
 	"WakeUp"
 	| "Commute"
+	| "Drive"
 	| "Work"
 	| "Food"
 	| "Eat"
@@ -177,10 +207,26 @@ export type DailyStats = {
 	mealCountToday: number,
 	poopCountToday: number,
 	cameHomeCount: number,
+	carTripsToday: number,
 	sleepMinutesToday: number,
 	detoursToday: number,
 	interruptsToday: number,
 	milestonesOrder: { string },
+}
+
+export type Car = {
+	id: string,
+	ownerId: string,
+	ownerName: string,
+	color: Rgb,
+	position: Vec3,
+	facingYawDeg: number,
+	speedStudsPerSimMinute: number,
+	isMoving: boolean,
+	isBraking: boolean,
+	parkedSpotId: string?,
+	currentBuildingId: string?,
+	currentRoadNodeId: string,
 }
 
 export type Citizen = {
@@ -201,6 +247,9 @@ export type Citizen = {
 	commuteLeadMinutes: number,
 	traits: { CitizenTrait },
 	outfit: ProceduralOutfit,
+
+	hasCar: boolean,
+	carId: string?,
 
 	homeBuildingId: string,
 	bedStationId: string,
@@ -224,6 +273,8 @@ export type Citizen = {
 	poopDurationMinutes: number,
 
 	activity: ActivityKind,
+	travelMode: TravelMode,
+	isDriving: boolean,
 	resumeActivity: ActivityKind?,
 	interruptReason: string?,
 	currentNodeId: string,
@@ -232,8 +283,11 @@ export type Citizen = {
 	occupiedStationId: string?,
 	targetStationId: string?,
 	targetBuildingId: string?,
+	destinationParkingSpotId: string?,
 	pathNodeIds: { string },
 	pathIndex: number,
+	drivePathNodeIds: { string },
+	drivePathIndex: number,
 	actionRemainingMinutes: number,
 	waitRetryMinutes: number,
 
@@ -270,6 +324,8 @@ export type SimulationState = {
 	city: City,
 	citizens: { Citizen },
 	citizensById: { [string]: Citizen },
+	cars: { Car },
+	carsById: { [string]: Car },
 }
 
 export type CitizenRenderSnapshot = {
@@ -277,6 +333,7 @@ export type CitizenRenderSnapshot = {
 	displayName: string,
 	origin: CitizenOrigin,
 	activity: ActivityKind,
+	isDriving: boolean,
 	position: Vec3,
 	facingYawDeg: number,
 	hunger: number,
@@ -294,6 +351,7 @@ export type DiagnosticReport = {
 	originLabel: string,
 	jobSummary: string,
 	homeSummary: string,
+	vehicleSummary: string,
 	shiftWindowText: string,
 	traitsText: string,
 	currentActivity: ActivityKind,
@@ -310,6 +368,7 @@ export type DiagnosticReport = {
 	workCompletionPercent: number,
 	mealCountToday: number,
 	poopCountToday: number,
+	carTripsToday: number,
 	detoursToday: number,
 	interruptsToday: number,
 	routineOrderText: string,

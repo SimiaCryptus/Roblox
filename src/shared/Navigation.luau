@@ -4,11 +4,22 @@ local Types = require("./Types")
 
 local Navigation = {}
 
+type GraphNodeLike = {
+	position: Types.Vec3,
+	neighbors: { string },
+}
+
 function Navigation.distance(a: Types.Vec3, b: Types.Vec3): number
 	local dx = b.x - a.x
 	local dy = b.y - a.y
 	local dz = b.z - a.z
 	return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+
+function Navigation.distanceXZ(a: Types.Vec3, b: Types.Vec3): number
+	local dx = b.x - a.x
+	local dz = b.z - a.z
+	return math.sqrt(dx * dx + dz * dz)
 end
 
 function Navigation.yawDegreesBetween(fromPos: Types.Vec3, toPos: Types.Vec3): number
@@ -17,18 +28,17 @@ function Navigation.yawDegreesBetween(fromPos: Types.Vec3, toPos: Types.Vec3): n
 	if math.abs(dx) < 0.001 and math.abs(dz) < 0.001 then
 		return 0
 	end
-	-- Roblox character forward (-Z) corresponds to atan2(-dx, -dz)
 	local radians = math.atan2(-dx, -dz)
 	return math.deg(radians)
 end
 
-function Navigation.findPath(
-	navNodes: { [string]: Types.NavNode },
+local function solveAStar(
+	nodes: { [string]: GraphNodeLike },
 	startNodeId: string,
 	goalNodeId: string
 ): ({ string }, number)
-	local startNode = navNodes[startNodeId]
-	local goalNode = navNodes[goalNodeId]
+	local startNode = nodes[startNodeId]
+	local goalNode = nodes[goalNodeId]
 	if startNode == nil or goalNode == nil then
 		return {}, math.huge
 	end
@@ -77,12 +87,12 @@ function Navigation.findPath(
 		inOpen[bestId] = nil
 		closed[bestId] = true
 
-		local currentNode = navNodes[bestId]
+		local currentNode = nodes[bestId]
 		if currentNode ~= nil then
 			local currentG = gScore[bestId] or 0
 			for _, neighborId in currentNode.neighbors do
 				if not closed[neighborId] then
-					local neighborNode = navNodes[neighborId]
+					local neighborNode = nodes[neighborId]
 					if neighborNode ~= nil then
 						local stepCost =
 							Navigation.distance(currentNode.position, neighborNode.position)
@@ -107,6 +117,22 @@ function Navigation.findPath(
 	return {}, math.huge
 end
 
+function Navigation.findPath(
+	navNodes: { [string]: Types.NavNode },
+	startNodeId: string,
+	goalNodeId: string
+): ({ string }, number)
+	return solveAStar((navNodes :: any) :: { [string]: GraphNodeLike }, startNodeId, goalNodeId)
+end
+
+function Navigation.findRoadPath(
+	roadNodes: { [string]: Types.RoadNode },
+	startNodeId: string,
+	goalNodeId: string
+): ({ string }, number)
+	return solveAStar((roadNodes :: any) :: { [string]: GraphNodeLike }, startNodeId, goalNodeId)
+end
+
 function Navigation.findNearestNodeId(
 	navNodes: { [string]: Types.NavNode },
 	pos: Types.Vec3
@@ -114,6 +140,22 @@ function Navigation.findNearestNodeId(
 	local bestId = ""
 	local bestDist = math.huge
 	for id, node in navNodes do
+		local d = Navigation.distance(pos, node.position)
+		if d < bestDist then
+			bestDist = d
+			bestId = id
+		end
+	end
+	return bestId
+end
+
+function Navigation.findNearestRoadNodeId(
+	roadNodes: { [string]: Types.RoadNode },
+	pos: Types.Vec3
+): string
+	local bestId = ""
+	local bestDist = math.huge
+	for id, node in roadNodes do
 		local d = Navigation.distance(pos, node.position)
 		if d < bestDist then
 			bestDist = d

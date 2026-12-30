@@ -19,7 +19,21 @@ local ACTIVITY_LABELS: { [Types.ActivityKind]: string } = {
 	RelaxingAtHome = "Relaxing at Home",
 }
 
-local function describeCurrentLocation(city: Types.City, citizen: Types.Citizen): string
+local function describeCurrentLocation(sim: Types.SimulationState, citizen: Types.Citizen): string
+	local city = sim.city
+	if citizen.isDriving and citizen.carId ~= nil then
+		local closestName = "City Avenue"
+		local closestDist = math.huge
+		for _, bldg in city.buildings do
+			local d = Navigation.distanceXZ(citizen.position, bldg.center)
+			if d < closestDist then
+				closestDist = d
+				closestName = "Driving past " .. bldg.name
+			end
+		end
+		return string.format("In Car %s (%s)", citizen.carId, closestName)
+	end
+
 	if citizen.occupiedStationId ~= nil then
 		local st = city.stationsById[citizen.occupiedStationId]
 		if st ~= nil then
@@ -31,18 +45,20 @@ local function describeCurrentLocation(city: Types.City, citizen: Types.Citizen)
 		end
 	end
 
+	local floorNum = math.max(1, math.floor((citizen.position.y + 2) / city.floorHeight) + 1)
 	local node = city.navNodes[citizen.currentNodeId]
 	if node ~= nil and node.buildingId ~= nil then
 		local bldg = city.buildingsById[node.buildingId]
 		if bldg ~= nil then
-			return "Inside / near " .. bldg.name
+			local floorTag = if bldg.stories > 1 then string.format(" (%dF)", floorNum) else ""
+			return "Inside / near " .. bldg.name .. floorTag
 		end
 	end
 
 	local closestName = "City Sidewalk"
 	local closestDist = math.huge
 	for _, bldg in city.buildings do
-		local d = Navigation.distance(citizen.position, bldg.center)
+		local d = Navigation.distanceXZ(citizen.position, bldg.center)
 		if d < closestDist then
 			closestDist = d
 			closestName = "Sidewalk near " .. bldg.name
@@ -51,30 +67,85 @@ local function describeCurrentLocation(city: Types.City, citizen: Types.Citizen)
 	return closestName
 end
 
-local function estimatePathRemainingMinutes(city: Types.City, citizen: Types.Citizen): number
-	if #citizen.pathNodeIds == 0 or citizen.pathIndex > #citizen.pathNodeIds then
-		return 0
+local function describeVehicleStatus(sim: Types.SimulationState, citizen: Types.Citizen): string
+	if not citizen.hasCar or citizen.carId == nil then
+		return "Pedestrian Commuter (no car)"
 	end
-	local totalDist = 0
-	local cursor = citizen.position
-	for i = citizen.pathIndex, #citizen.pathNodeIds do
-		local node = city.navNodes[citizen.pathNodeIds[i]]
-		if node ~= nil then
-			totalDist += Navigation.distance(cursor, node.position)
-			cursor = node.position
-		end
+	local car = sim.carsById[citizen.carId]
+	if car == nil then
+		return "Pedestrian Commuter"
 	end
-	return totalDist / math.max(1, citizen.walkSpeedStudsPerSimMinute)
+	if citizen.isDriving then
+		local brakeNote = if car.isBraking then " [yielding to traffic]" else ""
+		return string.format("Driving Personal Car %s%s", car.id, brakeNote)
+	elseif citizen.travelMode == "WalkToCar" then
+		return string.format("Walking to parked Car %s at curb", car.id)
+	elseif car.currentBuildingId ~= nil then
+		local bldg = sim.city.buildingsById[car.currentBuildingId]
+		local bName = if bldg ~= nil then bldg.name else car.currentBuildingId
+		return string.format("Personal Car %s (parked outside %s)", car.id, bName)
+	end
+	return string.format("Personal Car %s", car.id)
 end
 
-local function describeDestination(city: Types.City, citizen: Types.Citizen): string
+local function estimateTransitRemainingMinutes(
+	sim: Types.SimulationState,
+	citizen: Types.Citizen
+): number
+	local city = sim.city
+	local totalMins = 0
+
+	if
+		citizen.travelMode == "WalkToCar"
+		or citizen.travelMode == "Walking"
+		or citizen.travelMode == "WalkFromCar"
+	then
+		if #citizen.pathNodeIds > 0 and citizen.pathIndex <= #citizen.pathNodeIds then
+			local pedDist = 0
+			local cursor = citizen.position
+			for i = citizen.pathIndex, #citizen.pathNodeIds do
+				local node = city.navNodes[citizen.pathNodeIds[i]]
+				if node ~= nil then
+					pedDist += Navigation.distance(cursor, node.position)
+					cursor = node.position
+				end
+			end
+			totalMins += pedDist / math.max(1, citizen.walkSpeedStudsPerSimMinute)
+		end
+	end
+
+	if citizen.travelMode == "WalkToCar" or citizen.travelMode == "Driving" then
+		local car = if citizen.carId ~= nil then sim.carsById[citizen.carId] else nil
+		local carSpeed = if car ~= nil then car.speedStudsPerSimMinute else 72
+		if
+			#citizen.drivePathNodeIds > 0
+			and citizen.drivePathIndex <= #citizen.drivePathNodeIds
+		then
+			local driveDist = 0
+			local cursor = if car ~= nil then car.position else citizen.position
+			for i = citizen.drivePathIndex, #citizen.drivePathNodeIds do
+				local rNode = city.roadNodes[citizen.drivePathNodeIds[i]]
+				if rNode ~= nil then
+					driveDist += Navigation.distanceXZ(cursor, rNode.position)
+					cursor = rNode.position
+				end
+			end
+			totalMins += (driveDist / math.max(10, carSpeed)) + 1.0 -- +1m for parking & walking inside
+		end
+	end
+
+	return totalMins
+end
+
+local function describeDestination(sim: Types.SimulationState, citizen: Types.Citizen): string
+	local city = sim.city
 	if
 		citizen.activity == "CommutingToWork"
 		or citizen.activity == "CommutingHome"
 		or citizen.activity == "SeekingFood"
 		or citizen.activity == "SeekingToilet"
 	then
-		local eta = estimatePathRemainingMinutes(city, citizen)
+		local eta = estimateTransitRemainingMinutes(sim, citizen)
 		local targetLabel = "Destination"
 		if citizen.targetStationId ~= nil then
 			local st = city.stationsById[citizen.targetStationId]
@@ -85,7 +156,11 @@ local function describeDestination(city: Types.City, citizen: Types.Citizen): st
 					else st.label
 			end
 		end
-		return string.format("En route to %s (ETA ~%s)", targetLabel, TimeUtil.formatDuration(eta))
+		local modeTag = if citizen.isDriving
+			then "Driving to"
+			elseif citizen.travelMode == "WalkToCar" then "Heading to car ->"
+			else "Walking to"
+		return string.format("%s %s (ETA ~%s)", modeTag, targetLabel, TimeUtil.formatDuration(eta))
 	elseif
 		citizen.activity == "Pooping"
 		or citizen.activity == "Eating"
@@ -126,6 +201,7 @@ local function buildProjectedPlan(
 	local workBldg = city.buildingsById[citizen.workBuildingId]
 	local homeName = if homeBldg ~= nil then homeBldg.name else "Home"
 	local workName = if workBldg ~= nil then workBldg.name else "Workplace"
+	local commuteNoun = if citizen.hasCar then "Drive car" else "Walk"
 
 	local steps: { Types.PlannedStep } = {}
 
@@ -148,11 +224,10 @@ local function buildProjectedPlan(
 		})
 	end
 
-	-- 1. Immediate active completion if mid-meal or mid-bathroom
 	local cursor = now
 	if citizen.activity == "Eating" or citizen.activity == "SeekingFood" then
 		local transitEta = if citizen.activity == "SeekingFood"
-			then math.ceil(estimatePathRemainingMinutes(city, citizen))
+			then math.ceil(estimateTransitRemainingMinutes(sim, citizen))
 			else 0
 		local finishOffset = transitEta
 			+ (
@@ -165,13 +240,13 @@ local function buildProjectedPlan(
 			cursor,
 			endMin,
 			"Finish eating meal & reset hunger to 0%",
-			describeCurrentLocation(city, citizen),
+			describeCurrentLocation(sim, citizen),
 			string.format("Digestion adds ~%d%% bowel urgency", math.floor(citizen.mealBowelBoost))
 		)
 		cursor = endMin
 	elseif citizen.activity == "Pooping" or citizen.activity == "SeekingToilet" then
 		local transitEta = if citizen.activity == "SeekingToilet"
-			then math.ceil(estimatePathRemainingMinutes(city, citizen))
+			then math.ceil(estimateTransitRemainingMinutes(sim, citizen))
 			else 0
 		local finishOffset = transitEta
 			+ (
@@ -185,7 +260,7 @@ local function buildProjectedPlan(
 			cursor,
 			endMin,
 			"Finish restroom stop & reset bowel need to 0%",
-			describeCurrentLocation(city, citizen),
+			describeCurrentLocation(sim, citizen),
 			if resumeAct ~= nil
 				then "Then resume " .. (ACTIVITY_LABELS[resumeAct] or resumeAct)
 				else nil
@@ -193,7 +268,6 @@ local function buildProjectedPlan(
 		cursor = endMin
 	end
 
-	-- 2. Project upcoming schedule milestones over the next 18 hours
 	type EventMarker = {
 		offsetFromCursor: number,
 		minuteOfDay: number,
@@ -209,7 +283,7 @@ local function buildProjectedPlan(
 
 	local departWorkMin =
 		TimeUtil.normalizeMinute(citizen.shiftStartMinute - citizen.commuteLeadMinutes)
-	local arriveHomeMin = TimeUtil.normalizeMinute(citizen.shiftEndMinute + 20)
+	local arriveHomeMin = TimeUtil.normalizeMinute(citizen.shiftEndMinute + 18)
 
 	local markers: { EventMarker } = {
 		{
@@ -234,7 +308,6 @@ local function buildProjectedPlan(
 		},
 	}
 
-	-- Predict next meal break
 	local currentHunger = if citizen.activity == "Eating"
 			or citizen.activity == "SeekingFood"
 		then 0
@@ -252,7 +325,6 @@ local function buildProjectedPlan(
 		table.insert(markers, mealMarker)
 	end
 
-	-- Predict next bowel threshold crossing
 	local currentBowel = if citizen.activity == "Pooping"
 			or citizen.activity == "SeekingToilet"
 		then 0
@@ -320,7 +392,7 @@ local function buildProjectedPlan(
 				addStep(
 					m.minuteOfDay,
 					citizen.shiftStartMinute,
-					"Commute to workplace",
+					commuteNoun .. " to workplace",
 					workName,
 					nil
 				)
@@ -332,7 +404,13 @@ local function buildProjectedPlan(
 					nil
 				)
 			elseif m.kind == "ShiftEnd" then
-				addStep(m.minuteOfDay, arriveHomeMin, "Clock out & commute home", homeName, nil)
+				addStep(
+					m.minuteOfDay,
+					arriveHomeMin,
+					"Clock out & " .. string.lower(commuteNoun) .. " home",
+					homeName,
+					nil
+				)
 				if TimeUtil.minutesUntil(arriveHomeMin, citizen.plannedSleepMinute) < 600 then
 					addStep(
 						arriveHomeMin,
@@ -404,8 +482,9 @@ function Diagnostics.buildReport(
 	local homeSummary = string.format(
 		"%s (%s)",
 		if homeBldg ~= nil then homeBldg.name else citizen.homeBuildingId,
-		if bedStation ~= nil then bedStation.id else citizen.bedStationId
+		if bedStation ~= nil then bedStation.label else citizen.bedStationId
 	)
+	local vehicleSummary = describeVehicleStatus(sim, citizen)
 	local shiftWindowText = string.format(
 		"%s - %s (%s)",
 		TimeUtil.formatClock(citizen.shiftStartMinute),
@@ -416,7 +495,7 @@ function Diagnostics.buildReport(
 		"%s @ %s [%s]",
 		citizen.jobTitle,
 		if workBldg ~= nil then workBldg.name else citizen.workBuildingId,
-		if workStation ~= nil then workStation.id else citizen.workStationId
+		if workStation ~= nil then workStation.label else citizen.workStationId
 	)
 
 	local traitStrings: { string } = {}
@@ -425,13 +504,16 @@ function Diagnostics.buildReport(
 	end
 	local traitsText = table.concat(traitStrings, ", ")
 
-	local currentStatusText = ACTIVITY_LABELS[citizen.activity] or citizen.activity
+	local baseStatus = ACTIVITY_LABELS[citizen.activity] or citizen.activity
+	local currentStatusText = if citizen.isDriving
+		then baseStatus .. " (Driving " .. (citizen.carId or "Car") .. ")"
+		else baseStatus
 	if citizen.interruptReason ~= nil then
 		currentStatusText = currentStatusText .. " [INTERRUPTED]"
 	end
 
-	local locationText = describeCurrentLocation(city, citizen)
-	local destinationText = describeDestination(city, citizen)
+	local locationText = describeCurrentLocation(sim, citizen)
+	local destinationText = describeDestination(sim, citizen)
 
 	local fatiguePct = math.clamp(math.floor(citizen.needs.fatigue + 0.5), 0, 100)
 	local energyPct = 100 - fatiguePct
@@ -464,6 +546,7 @@ function Diagnostics.buildReport(
 		local tag = if entry.isInterrupt
 			then "[!]"
 			elseif entry.category == "Detour" then "[~]"
+			elseif entry.category == "Drive" then "[C]"
 			elseif entry.category == "Eat" or entry.category == "Food" then "[E]"
 			elseif entry.category == "Poop" then "[P]"
 			else "   "
@@ -479,7 +562,7 @@ function Diagnostics.buildReport(
 		else "Continuing routine"
 
 	local speechSummary = string.format(
-		"[%s] %s! Energy %d%%, Hunger %d%%, Bowel %d%%. Today: %dx meals, %dx poops, %s worked. %s.",
+		"[%s] %s! Energy %d%%, Hunger %d%%, Bowel %d%%. Today: %dx meals, %dx poops, %dx drives, %s worked. %s.",
 		clockText,
 		currentStatusText,
 		energyPct,
@@ -487,6 +570,7 @@ function Diagnostics.buildReport(
 		bowelPct,
 		citizen.dailyStats.mealCountToday,
 		citizen.dailyStats.poopCountToday,
+		citizen.dailyStats.carTripsToday,
 		TimeUtil.formatDuration(citizen.dailyStats.workMinutesToday),
 		nextStepSummary
 	)
@@ -500,6 +584,7 @@ function Diagnostics.buildReport(
 		string.format("Traits     : %s", traitsText),
 		string.format("Residence  : %s", homeSummary),
 		string.format("Employment : %s", jobSummary),
+		string.format("Vehicle    : %s", vehicleSummary),
 		string.format("Shift      : %s", shiftWindowText),
 		"",
 		"[CURRENT LIVE STATUS]",
@@ -536,9 +621,10 @@ function Diagnostics.buildReport(
 	table.insert(
 		lines,
 		string.format(
-			"Meals Today: %d | Poops Today: %d | Detours: %d | Interrupts: %d",
+			"Meals: %d | Poops: %d | Car Trips: %d | Detours: %d | Interrupts: %d",
 			citizen.dailyStats.mealCountToday,
 			citizen.dailyStats.poopCountToday,
+			citizen.dailyStats.carTripsToday,
 			citizen.dailyStats.detoursToday,
 			citizen.dailyStats.interruptsToday
 		)
@@ -580,6 +666,7 @@ function Diagnostics.buildReport(
 		originLabel = originLabel,
 		jobSummary = jobSummary,
 		homeSummary = homeSummary,
+		vehicleSummary = vehicleSummary,
 		shiftWindowText = shiftWindowText,
 		traitsText = traitsText,
 		currentActivity = citizen.activity,
@@ -596,6 +683,7 @@ function Diagnostics.buildReport(
 		workCompletionPercent = workCompletionPct,
 		mealCountToday = citizen.dailyStats.mealCountToday,
 		poopCountToday = citizen.dailyStats.poopCountToday,
+		carTripsToday = citizen.dailyStats.carTripsToday,
 		detoursToday = citizen.dailyStats.detoursToday,
 		interruptsToday = citizen.dailyStats.interruptsToday,
 		routineOrderText = routineOrderText,

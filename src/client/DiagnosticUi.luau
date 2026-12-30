@@ -30,6 +30,7 @@ export type DiagnosticUiController = {
 	screenGui: ScreenGui,
 	clockLabel: TextLabel,
 	metaLabel: TextLabel,
+	directoryToggleBtn: TextButton,
 	speedButtons: { [string]: TextButton },
 	directoryFrame: Frame,
 	directoryList: ScrollingFrame,
@@ -647,6 +648,7 @@ function DiagnosticUi.create(callbacks: Callbacks): DiagnosticUiController
 		screenGui = screenGui,
 		clockLabel = clockLabel,
 		metaLabel = metaLabel,
+		directoryToggleBtn = directoryToggleBtn,
 		speedButtons = speedButtons,
 		directoryFrame = directoryFrame,
 		directoryList = directoryList,
@@ -726,11 +728,12 @@ function DiagnosticUi.updateClock(
 )
 	controller.clockLabel.Text = string.format("DAY %d | %s", payload.day, payload.clockText)
 	controller.metaLabel.Text = string.format(
-		"%d Citizens (%d Friends) | Seed #%d | [E]/Click Talk",
+		"%d Citizens | %d Cars | %d Bldgs | [E]/Click Talk",
 		payload.population,
-		payload.friendCount,
-		payload.seed
+		payload.carCount,
+		payload.buildingCount
 	)
+	controller.directoryToggleBtn.Text = string.format("Citizens (%d)", payload.population)
 
 	local activeKey = tostring(math.floor(payload.timeScale + 0.5))
 	for key, btn in controller.speedButtons do
@@ -765,10 +768,10 @@ function DiagnosticUi.renderReport(
 		string.format('%s: "%s"', report.displayName, report.speechSummary)
 
 	controller.identityDetailsLabel.Text = table.concat({
-		"Home   : " .. report.homeSummary,
-		"Job    : " .. report.jobSummary,
-		"Shift  : " .. report.shiftWindowText,
-		"Traits : " .. report.traitsText,
+		"Home : " .. report.homeSummary,
+		"Job  : " .. report.jobSummary,
+		"Car  : " .. report.vehicleSummary,
+		"Shift: " .. report.shiftWindowText .. " | " .. report.traitsText,
 	}, "\n")
 
 	local isInterrupted = (report.interruptText ~= nil)
@@ -819,8 +822,9 @@ function DiagnosticUi.renderReport(
 	controller.workBar.valueLabel.Text = report.workProgressText
 
 	controller.orderLabel.Text = string.format(
-		"Routine Order Today: [%s]  |  Detours: %d  |  Interrupts: %d",
+		"Order Today: [%s]  |  Car Trips: %d  |  Detours: %d  |  Interrupts: %d",
 		report.routineOrderText,
+		report.carTripsToday,
 		report.detoursToday,
 		report.interruptsToday
 	)
@@ -840,6 +844,7 @@ function DiagnosticUi.renderReport(
 		row.TextColor3 = if string.find(logLine, "[!]", 1, true) ~= nil
 			then ACCENT_RED
 			elseif string.find(logLine, "[~]", 1, true) ~= nil then ACCENT_AMBER
+			elseif string.find(logLine, "[C]", 1, true) ~= nil then ACCENT_CYAN
 			elseif string.find(logLine, "[E]", 1, true) ~= nil then ACCENT_GREEN
 			elseif string.find(logLine, "[P]", 1, true) ~= nil then ACCENT_ORANGE
 			else TEXT_PRIMARY
@@ -920,7 +925,8 @@ function DiagnosticUi.refreshDirectory(controller: DiagnosticUiController)
 		row.Parent = controller.directoryList
 		addCorner(row, 6)
 
-		local tag = if item.origin == "Friend" then "[F] " else ""
+		local tag = (if item.origin == "Friend" then "[F] " else "")
+			.. (if item.isDriving then "[DRIVING] " elseif item.hasCar then "[CAR] " else "")
 		local nameLbl = Instance.new("TextLabel")
 		nameLbl.Size = UDim2.new(1, -118, 0, 20)
 		nameLbl.Position = UDim2.fromOffset(8, 4)

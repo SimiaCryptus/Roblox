@@ -35,6 +35,14 @@ local FIRST_NAMES: { string } = {
 	"Junie",
 	"Otis",
 	"Vera",
+	"Soren",
+	"Maya",
+	"Leo",
+	"lena",
+	"Hugo",
+	"Zoe",
+	"Jude",
+	"Nina",
 }
 
 local LAST_NAMES: { string } = {
@@ -58,6 +66,10 @@ local LAST_NAMES: { string } = {
 	"Soto",
 	"Diaz",
 	"Cho",
+	"Nguyen",
+	"Silva",
+	"Berg",
+	"Varga",
 }
 
 local OFFICE_JOB_TITLES: { string } = {
@@ -70,6 +82,7 @@ local OFFICE_JOB_TITLES: { string } = {
 	"Clipboard Auditor",
 	"Supply Clerk",
 	"Systems Gremlin",
+	"Floor Compliance Lead",
 }
 
 local CAFE_JOB_TITLES: { string } = {
@@ -115,6 +128,17 @@ local HAIR_COLORS: { Types.Rgb } = {
 	{ r = 148, g = 152, b = 160 },
 }
 
+local CAR_COLORS: { Types.Rgb } = {
+	{ r = 212, g = 58, b = 58 },
+	{ r = 52, g = 118, b = 204 },
+	{ r = 234, g = 182, b = 52 },
+	{ r = 58, g = 158, b = 106 },
+	{ r = 232, g = 236, b = 242 },
+	{ r = 68, g = 76, b = 88 },
+	{ r = 224, g = 112, b = 52 },
+	{ r = 94, g = 178, b = 218 },
+}
+
 local ACCESSORIES: { Types.AccessoryKind } = {
 	"None",
 	"Cap",
@@ -133,15 +157,10 @@ local SHIFT_SPECS: {
 	}
 } =
 	{
-		-- EarlyBird: 06:00 - 14:00, wakes 05:00, sleeps 21:00
 		{ archetype = "EarlyBird", shiftStart = 360, shiftEnd = 840, wake = 300, sleep = 1260 },
-		-- NineToFive: 09:00 - 17:00, wakes 07:15, sleeps 22:45
 		{ archetype = "NineToFive", shiftStart = 540, shiftEnd = 1020, wake = 435, sleep = 1365 },
-		-- NineToFive staggered: 08:30 - 16:30, wakes 07:00, sleeps 22:30
 		{ archetype = "NineToFive", shiftStart = 510, shiftEnd = 990, wake = 420, sleep = 1350 },
-		-- SwingShift: 13:00 - 21:00, wakes 09:30, sleeps 01:00
 		{ archetype = "SwingShift", shiftStart = 780, shiftEnd = 1260, wake = 570, sleep = 60 },
-		-- NightOwl: 21:00 - 05:00, wakes 19:15, sleeps 07:30
 		{ archetype = "NightOwl", shiftStart = 1260, shiftEnd = 300, wake = 1155, sleep = 450 },
 	}
 
@@ -179,13 +198,35 @@ local function hasTrait(traits: { Types.CitizenTrait }, target: Types.CitizenTra
 	return false
 end
 
+local function findInitialParkingSpot(
+	city: Types.City,
+	preferredBuildingId: string
+): Types.ParkingSpot?
+	local preferredBldg = city.buildingsById[preferredBuildingId]
+	if preferredBldg ~= nil then
+		for _, spotId in preferredBldg.parkingSpotIds do
+			local spot = city.parkingSpotsById[spotId]
+			if spot ~= nil and spot.occupantCarId == nil then
+				return spot
+			end
+		end
+	end
+	-- Fallback to any nearby unoccupied curbside parking spot
+	for _, spot in city.parkingSpots do
+		if spot.occupantCarId == nil then
+			return spot
+		end
+	end
+	return nil
+end
+
 function CitizenGenerator.generate(
 	city: Types.City,
 	seed: number,
 	requestedCount: number,
 	startMinuteOfDay: number,
 	friends: { Types.FriendIdentity }?
-): { Types.Citizen }
+): ({ Types.Citizen }, { Types.Car })
 	local rng = Rng.new(seed + 7919)
 
 	type HomeSlot = {
@@ -204,25 +245,34 @@ function CitizenGenerator.generate(
 
 	for _, bldg in city.buildings do
 		if bldg.kind == "Residential" then
-			local beds: { string } = {}
-			local lounges: { string } = {}
+			local bedsByFloor: { [number]: { string } } = {}
+			local loungesByFloor: { [number]: { string } } = {}
 			for _, stId in bldg.stationIds do
 				local st = city.stationsById[stId]
 				if st ~= nil then
 					if st.kind == "Bed" then
-						table.insert(beds, st.id)
+						local list = bedsByFloor[st.floor] or {}
+						table.insert(list, st.id)
+						bedsByFloor[st.floor] = list
 					elseif st.kind == "Lounge" then
-						table.insert(lounges, st.id)
+						local list = loungesByFloor[st.floor] or {}
+						table.insert(list, st.id)
+						loungesByFloor[st.floor] = list
 					end
 				end
 			end
-			local count = math.min(#beds, #lounges)
-			for i = 1, count do
-				table.insert(homeSlots, {
-					buildingId = bldg.id,
-					bedStationId = beds[i],
-					loungeStationId = lounges[i],
-				})
+			for fl = 1, bldg.stories do
+				local beds: { string } = bedsByFloor[fl] or {}
+				local lounges: { string } = loungesByFloor[fl] or {}
+				local pairCount = math.min(#beds, #lounges)
+				for i = 1, pairCount do
+					local slot: HomeSlot = {
+						buildingId = bldg.id,
+						bedStationId = beds[i],
+						loungeStationId = lounges[i],
+					}
+					table.insert(homeSlots, slot)
+				end
 			end
 		elseif bldg.kind == "Workplace" or bldg.kind == "Cafe" then
 			for _, stId in bldg.stationIds do
@@ -253,23 +303,28 @@ function CitizenGenerator.generate(
 
 	local usedNames: { [string]: boolean } = {}
 	local citizens: { Types.Citizen } = {}
+	local cars: { Types.Car } = {}
+	local carCounter = 0
 
 	for i = 1, count do
 		local homeSlot = homeSlots[i]
 		local homeBldg = city.buildingsById[homeSlot.buildingId]
+
+		-- Prefer workplaces at least 2 blocks away so car commutes traverse avenues & intersections
 		local chosenWorkIdx = 1
+		local bestManhattan = -1
 		for wIdx, candidate in workSlots do
 			local workBldg = city.buildingsById[candidate.buildingId]
-			if
-				homeBldg ~= nil
-				and workBldg ~= nil
-				and (
-					homeBldg.blockRow ~= workBldg.blockRow
-					or homeBldg.blockCol ~= workBldg.blockCol
-				)
-			then
-				chosenWorkIdx = wIdx
-				break
+			if homeBldg ~= nil and workBldg ~= nil then
+				local manhattan = math.abs(homeBldg.blockRow - workBldg.blockRow)
+					+ math.abs(homeBldg.blockCol - workBldg.blockCol)
+				if manhattan > bestManhattan then
+					bestManhattan = manhattan
+					chosenWorkIdx = wIdx
+					if manhattan >= 3 then
+						break
+					end
+				end
 			end
 		end
 		local workSlot = table.remove(workSlots, chosenWorkIdx) :: WorkSlot
@@ -284,11 +339,9 @@ function CitizenGenerator.generate(
 			origin = "Friend"
 			friendUserId = friendEntry.userId
 			friendUsername = friendEntry.username
-			if #friendEntry.displayName > 0 then
-				displayName = friendEntry.displayName
-			else
-				displayName = friendEntry.username
-			end
+			displayName = if #friendEntry.displayName > 0
+				then friendEntry.displayName
+				else friendEntry.username
 		else
 			local attempts = 0
 			repeat
@@ -296,7 +349,7 @@ function CitizenGenerator.generate(
 				local first = capitalizeFirst(rng:pick(FIRST_NAMES))
 				local last = capitalizeFirst(rng:pick(LAST_NAMES))
 				displayName = first .. " " .. last
-			until not usedNames[displayName] or attempts > 20
+			until not usedNames[displayName] or attempts > 30
 			usedNames[displayName] = true
 		end
 
@@ -348,7 +401,7 @@ function CitizenGenerator.generate(
 			comfortThreshold = math.max(43, comfortThreshold - 10)
 		end
 
-		local commuteLead = if hasTrait(traits, "Punctual") then 38 else 26
+		local commuteLead = if hasTrait(traits, "Punctual") then 38 else 28
 		local effectiveWake = TimeUtil.normalizeMinute(plannedWake + oversleep)
 
 		local outfit: Types.ProceduralOutfit = {
@@ -405,6 +458,42 @@ function CitizenGenerator.generate(
 
 		initialStation.occupantId = citizenId
 
+		-- ~68% of citizens own a personal commuter car parked outside their current building
+		local wantsCar = (i % 3 ~= 0)
+		local hasCar = false
+		local assignedCarId: string? = nil
+
+		if wantsCar then
+			local parkingSpot = findInitialParkingSpot(city, initialStation.buildingId)
+			if parkingSpot ~= nil then
+				carCounter += 1
+				local carId = string.format("CAR-%02d", carCounter)
+				parkingSpot.occupantCarId = carId
+				hasCar = true
+				assignedCarId = carId
+
+				local car: Types.Car = {
+					id = carId,
+					ownerId = citizenId,
+					ownerName = displayName,
+					color = rng:pick(CAR_COLORS),
+					position = {
+						x = parkingSpot.position.x,
+						y = parkingSpot.position.y,
+						z = parkingSpot.position.z,
+					},
+					facingYawDeg = parkingSpot.facingYawDeg,
+					speedStudsPerSimMinute = rng:nextRange(68.0, 80.0),
+					isMoving = false,
+					isBraking = false,
+					parkedSpotId = parkingSpot.id,
+					currentBuildingId = parkingSpot.buildingId,
+					currentRoadNodeId = parkingSpot.roadNodeId,
+				}
+				table.insert(cars, car)
+			end
+		end
+
 		local shiftDuration = TimeUtil.windowDuration(shiftSpec.shiftStart, shiftSpec.shiftEnd)
 		local startLogSummary = if initialActivity == "Sleeping"
 			then string.format("Sleeping at %s", initialStation.label)
@@ -437,6 +526,9 @@ function CitizenGenerator.generate(
 			traits = traits,
 			outfit = outfit,
 
+			hasCar = hasCar,
+			carId = assignedCarId,
+
 			homeBuildingId = homeSlot.buildingId,
 			bedStationId = homeSlot.bedStationId,
 			homeLoungeStationId = homeSlot.loungeStationId,
@@ -455,10 +547,12 @@ function CitizenGenerator.generate(
 			emergencyBowelThreshold = emergencyThreshold,
 			fatigueRatePerMinute = rng:nextRange(0.052, 0.068),
 			sleepRecoveryPerMinute = rng:nextRange(0.19, 0.24),
-			walkSpeedStudsPerSimMinute = rng:nextRange(18.0, 22.5),
+			walkSpeedStudsPerSimMinute = rng:nextRange(18.5, 23.5),
 			poopDurationMinutes = rng:nextInt(7, 13),
 
 			activity = initialActivity,
+			travelMode = "None",
+			isDriving = false,
 			resumeActivity = nil,
 			interruptReason = nil,
 			currentNodeId = initialStation.nodeId,
@@ -471,8 +565,11 @@ function CitizenGenerator.generate(
 			occupiedStationId = initialStation.id,
 			targetStationId = initialStation.id,
 			targetBuildingId = initialStation.buildingId,
+			destinationParkingSpotId = nil,
 			pathNodeIds = {},
 			pathIndex = 1,
+			drivePathNodeIds = {},
+			drivePathIndex = 1,
 			actionRemainingMinutes = 0,
 			waitRetryMinutes = 0,
 
@@ -493,6 +590,7 @@ function CitizenGenerator.generate(
 				mealCountToday = 0,
 				poopCountToday = 0,
 				cameHomeCount = 0,
+				carTripsToday = 0,
 				sleepMinutesToday = 0,
 				detoursToday = 0,
 				interruptsToday = 0,
@@ -518,7 +616,7 @@ function CitizenGenerator.generate(
 		table.insert(citizens, citizen)
 	end
 
-	return citizens
+	return citizens, cars
 end
 
 return CitizenGenerator

@@ -20,6 +20,8 @@ export type ClockSyncPayload = {
 	seed: number,
 	population: number,
 	friendCount: number,
+	carCount: number,
+	buildingCount: number,
 }
 
 export type CitizenDirectoryItem = {
@@ -28,6 +30,8 @@ export type CitizenDirectoryItem = {
 	origin: Types.CitizenOrigin,
 	jobTitle: string,
 	activity: Types.ActivityKind,
+	hasCar: boolean,
+	isDriving: boolean,
 	hungerPercent: number,
 	bowelPercent: number,
 	energyPercent: number,

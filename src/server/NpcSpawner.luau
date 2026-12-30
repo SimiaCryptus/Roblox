@@ -32,6 +32,7 @@ export type NpcRigEntry = {
 	walkPhase: number,
 	eatPhase: number,
 	lastActivity: Types.ActivityKind?,
+	lastDriving: boolean?,
 	lastStatusBadge: string?,
 	lastAppliedPos: Vector3?,
 	lastAppliedYaw: number?,
@@ -393,7 +394,6 @@ local function createInteractionAndOverhead(
 		then headInst
 		else rootPart
 
-	-- Dedicated chest attachment so ProximityPrompt has a crisp, stable world anchor
 	local promptAttachment = Instance.new("Attachment")
 	promptAttachment.Name = "TalkPromptAttachment"
 	promptAttachment.Position = Vector3.new(0, 0.8, 0)
@@ -417,7 +417,6 @@ local function createInteractionAndOverhead(
 		onTalk(player, citizen.id)
 	end)
 
-	-- Also allow direct mouse click on the NPC character to talk & open diagnostic report
 	local clickDetector = Instance.new("ClickDetector")
 	clickDetector.Name = "TalkClickDetector"
 	clickDetector.MaxActivationDistance = 26
@@ -427,13 +426,12 @@ local function createInteractionAndOverhead(
 		onTalk(player, citizen.id)
 	end)
 
-	-- Compact name & live state tag
 	local bGui = Instance.new("BillboardGui")
 	bGui.Name = "CitizenTag"
 	bGui.Adornee = headOrRoot
-	bGui.Size = UDim2.fromOffset(176, 44)
+	bGui.Size = UDim2.fromOffset(180, 44)
 	bGui.StudsOffset = Vector3.new(0, 2.3, 0)
-	bGui.MaxDistance = 68
+	bGui.MaxDistance = 72
 	bGui.AlwaysOnTop = false
 	bGui.Parent = model
 
@@ -472,13 +470,12 @@ local function createInteractionAndOverhead(
 	stateLabel.TextTruncate = Enum.TextTruncate.AtEnd
 	stateLabel.Parent = container
 
-	-- 3D Spoken Dialogue Speech Bubble when talked to
 	local speechGui = Instance.new("BillboardGui")
 	speechGui.Name = "SpeechBubbleGui"
 	speechGui.Adornee = headOrRoot
-	speechGui.Size = UDim2.fromOffset(300, 86)
+	speechGui.Size = UDim2.fromOffset(304, 88)
 	speechGui.StudsOffset = Vector3.new(0, 4.9, 0)
-	speechGui.MaxDistance = 75
+	speechGui.MaxDistance = 80
 	speechGui.AlwaysOnTop = true
 	speechGui.Enabled = false
 	speechGui.Parent = model
@@ -533,7 +530,7 @@ function NpcSpawner.spawnCitizen(
 ): NpcRigEntry
 	local model = createCharacterModel(citizen, friendDesc)
 	local rootPart = model.PrimaryPart :: BasePart
-	rootPart.CFrame = CFrame.new(citizen.position.x, citizen.position.y + 3.25, citizen.position.z)
+	rootPart.CFrame = CFrame.new(citizen.position.x, citizen.position.y + 3.3, citizen.position.z)
 		* CFrame.Angles(0, math.rad(citizen.facingYawDeg), 0)
 	model.Parent = folder
 
@@ -558,6 +555,7 @@ function NpcSpawner.spawnCitizen(
 		walkPhase = (citizen.index * 1.37) % (math.pi * 2),
 		eatPhase = 0,
 		lastActivity = nil,
+		lastDriving = nil,
 		lastStatusBadge = nil,
 		lastAppliedPos = nil,
 		lastAppliedYaw = nil,
@@ -605,9 +603,15 @@ local function shouldUpdateTransform(
 	entry: NpcRigEntry,
 	pos: Vector3,
 	yawDeg: number,
-	act: Types.ActivityKind
+	act: Types.ActivityKind,
+	isDriving: boolean
 ): boolean
-	if entry.lastActivity ~= act or entry.lastAppliedPos == nil or entry.lastAppliedYaw == nil then
+	if
+		entry.lastActivity ~= act
+		or entry.lastDriving ~= isDriving
+		or entry.lastAppliedPos == nil
+		or entry.lastAppliedYaw == nil
+	then
 		return true
 	end
 	if (entry.lastAppliedPos - pos).Magnitude > 0.005 then
@@ -626,111 +630,135 @@ function NpcSpawner.updateRigPose(
 	timeScale: number
 )
 	local act = citizen.activity
+	local isDriving = citizen.isDriving
 	local px = citizen.position.x
+	local py = citizen.position.y
 	local pz = citizen.position.z
 	local yawDeg = citizen.facingYawDeg
 	local yawRad = math.rad(yawDeg)
 
-	local isWalking = (
-		act == "CommutingToWork"
-		or act == "CommutingHome"
-		or act == "SeekingToilet"
-		or act == "SeekingFood"
-	)
-	local isSeated = (
-		act == "Working"
-		or act == "Eating"
-		or act == "Pooping"
-		or act == "RelaxingAtHome"
-	)
-
-	if act == "Sleeping" then
-		local targetPos = Vector3.new(px, 2.35, pz)
-		if shouldUpdateTransform(entry, targetPos, yawDeg, act) then
-			entry.rootPart.CFrame = CFrame.new(targetPos)
+	if isDriving then
+		-- Seated inside the left driver's seat of their moving car, hands on steering wheel!
+		local basePos = Vector3.new(px, py + 2.15, pz)
+		if shouldUpdateTransform(entry, basePos, yawDeg, act, true) then
+			entry.rootPart.CFrame = CFrame.new(basePos)
 				* CFrame.Angles(0, yawRad, 0)
-				* CFrame.Angles(math.rad(90), 0, 0)
-			entry.lastAppliedPos = targetPos
+				* CFrame.new(-0.85, 0, 0.15)
+			entry.lastAppliedPos = basePos
 			entry.lastAppliedYaw = yawDeg
-			setJointAngleX(entry.leftHip, 0)
-			setJointAngleX(entry.rightHip, 0)
-			setJointAngleX(entry.leftShoulder, 0)
-			setJointAngleX(entry.rightShoulder, 0)
+			setJointAngleX(entry.leftHip, math.rad(80))
+			setJointAngleX(entry.rightHip, math.rad(80))
+			setJointAngleX(entry.leftShoulder, math.rad(68))
+			setJointAngleX(entry.rightShoulder, math.rad(68))
 		end
-	elseif isSeated then
-		local seatHeight = if act == "Working"
-			then 2.6
-			elseif act == "Eating" then 2.58
-			elseif act == "Pooping" then 2.4
-			else 2.35
-		local seatZShift = if act == "Working" or act == "Eating"
-			then 0.35
-			elseif act == "Pooping" then 0.45
-			else 0
-		local targetPos = Vector3.new(px, seatHeight, pz)
-		if shouldUpdateTransform(entry, targetPos, yawDeg, act) then
-			entry.rootPart.CFrame = CFrame.new(targetPos)
-				* CFrame.Angles(0, yawRad, 0)
-				* CFrame.new(0, 0, seatZShift)
-			entry.lastAppliedPos = targetPos
-			entry.lastAppliedYaw = yawDeg
-			setJointAngleX(entry.leftHip, math.rad(82))
-			setJointAngleX(entry.rightHip, math.rad(82))
-			local armPitch = if act == "Working"
-				then math.rad(55)
-				elseif act == "Eating" then math.rad(48)
-				else math.rad(22)
-			setJointAngleX(entry.leftShoulder, armPitch)
-			setJointAngleX(entry.rightShoulder, armPitch)
-		end
-		-- Gentle right-arm fork/mug motion while actively eating
-		if act == "Eating" and timeScale > 0 then
-			entry.eatPhase = (entry.eatPhase + realDt * 4.5) % (math.pi * 2)
-			local biteMotion = math.rad(52) + math.sin(entry.eatPhase) * math.rad(18)
-			setJointAngleX(entry.rightShoulder, biteMotion)
-		end
-	elseif isWalking and timeScale > 0 then
-		local cycleRate = math.clamp(7.0 + timeScale * 1.4, 7.0, 22.0)
-		entry.walkPhase = (entry.walkPhase + realDt * cycleRate) % (math.pi * 2)
-		local swing = math.sin(entry.walkPhase) * math.rad(34)
-		local bob = math.abs(math.cos(entry.walkPhase)) * 0.14
-		local targetPos = Vector3.new(px, 3.3 + bob, pz)
-
-		entry.rootPart.CFrame = CFrame.new(targetPos) * CFrame.Angles(0, yawRad, 0)
-		entry.lastAppliedPos = targetPos
-		entry.lastAppliedYaw = yawDeg
-		setJointAngleX(entry.leftHip, swing)
-		setJointAngleX(entry.rightHip, -swing)
-		setJointAngleX(entry.leftShoulder, -swing * 0.75)
-		setJointAngleX(entry.rightShoulder, swing * 0.75)
 	else
-		local targetPos = Vector3.new(px, 3.3, pz)
-		if shouldUpdateTransform(entry, targetPos, yawDeg, act) then
+		local isWalking = (
+			act == "CommutingToWork"
+			or act == "CommutingHome"
+			or act == "SeekingToilet"
+			or act == "SeekingFood"
+		)
+		local isSeated = (
+			act == "Working"
+			or act == "Eating"
+			or act == "Pooping"
+			or act == "RelaxingAtHome"
+		)
+
+		if act == "Sleeping" then
+			local targetPos = Vector3.new(px, py + 2.35, pz)
+			if shouldUpdateTransform(entry, targetPos, yawDeg, act, false) then
+				entry.rootPart.CFrame = CFrame.new(targetPos)
+					* CFrame.Angles(0, yawRad, 0)
+					* CFrame.Angles(math.rad(90), 0, 0)
+				entry.lastAppliedPos = targetPos
+				entry.lastAppliedYaw = yawDeg
+				setJointAngleX(entry.leftHip, 0)
+				setJointAngleX(entry.rightHip, 0)
+				setJointAngleX(entry.leftShoulder, 0)
+				setJointAngleX(entry.rightShoulder, 0)
+			end
+		elseif isSeated then
+			local seatHeight = if act == "Working"
+				then py + 2.6
+				elseif act == "Eating" then py + 2.58
+				elseif act == "Pooping" then py + 2.4
+				else py + 2.35
+			local seatZShift = if act == "Working" or act == "Eating"
+				then 0.35
+				elseif act == "Pooping" then 0.45
+				else 0
+			local targetPos = Vector3.new(px, seatHeight, pz)
+			if shouldUpdateTransform(entry, targetPos, yawDeg, act, false) then
+				entry.rootPart.CFrame = CFrame.new(targetPos)
+					* CFrame.Angles(0, yawRad, 0)
+					* CFrame.new(0, 0, seatZShift)
+				entry.lastAppliedPos = targetPos
+				entry.lastAppliedYaw = yawDeg
+				setJointAngleX(entry.leftHip, math.rad(82))
+				setJointAngleX(entry.rightHip, math.rad(82))
+				local armPitch = if act == "Working"
+					then math.rad(55)
+					elseif act == "Eating" then math.rad(48)
+					else math.rad(22)
+				setJointAngleX(entry.leftShoulder, armPitch)
+				setJointAngleX(entry.rightShoulder, armPitch)
+			end
+			if act == "Eating" and timeScale > 0 then
+				entry.eatPhase = (entry.eatPhase + realDt * 4.5) % (math.pi * 2)
+				local biteMotion = math.rad(52) + math.sin(entry.eatPhase) * math.rad(18)
+				setJointAngleX(entry.rightShoulder, biteMotion)
+			end
+		elseif isWalking and timeScale > 0 then
+			local cycleRate = math.clamp(7.0 + timeScale * 1.4, 7.0, 22.0)
+			entry.walkPhase = (entry.walkPhase + realDt * cycleRate) % (math.pi * 2)
+			local swing = math.sin(entry.walkPhase) * math.rad(34)
+			local bob = math.abs(math.cos(entry.walkPhase)) * 0.14
+			local targetPos = Vector3.new(px, py + 3.35 + bob, pz)
+
 			entry.rootPart.CFrame = CFrame.new(targetPos) * CFrame.Angles(0, yawRad, 0)
 			entry.lastAppliedPos = targetPos
 			entry.lastAppliedYaw = yawDeg
-			setJointAngleX(entry.leftHip, 0)
-			setJointAngleX(entry.rightHip, 0)
-			setJointAngleX(entry.leftShoulder, 0)
-			setJointAngleX(entry.rightShoulder, 0)
+			setJointAngleX(entry.leftHip, swing)
+			setJointAngleX(entry.rightHip, -swing)
+			setJointAngleX(entry.leftShoulder, -swing * 0.75)
+			setJointAngleX(entry.rightShoulder, swing * 0.75)
+		else
+			local targetPos = Vector3.new(px, py + 3.35, pz)
+			if shouldUpdateTransform(entry, targetPos, yawDeg, act, false) then
+				entry.rootPart.CFrame = CFrame.new(targetPos) * CFrame.Angles(0, yawRad, 0)
+				entry.lastAppliedPos = targetPos
+				entry.lastAppliedYaw = yawDeg
+				setJointAngleX(entry.leftHip, 0)
+				setJointAngleX(entry.rightHip, 0)
+				setJointAngleX(entry.leftShoulder, 0)
+				setJointAngleX(entry.rightShoulder, 0)
+			end
 		end
 	end
 
 	entry.lastActivity = act
+	entry.lastDriving = isDriving
 
 	local badgeSpec = BADGE_BY_ACTIVITY[act]
-	local badgeText = if citizen.interruptReason ~= nil and act == "SeekingToilet"
-		then "URGENT: Heading to WC!"
-		elseif
-			citizen.interruptReason ~= nil and act == "SeekingFood"
-		then "STARVING: Getting Food!"
-		else badgeSpec.text
+	local badgeText: string
+	if isDriving then
+		badgeText = string.format("Driving %s", citizen.carId or "Car")
+	elseif citizen.interruptReason ~= nil and act == "SeekingToilet" then
+		badgeText = "URGENT: Heading to WC!"
+	elseif citizen.interruptReason ~= nil and act == "SeekingFood" then
+		badgeText = "STARVING: Getting Food!"
+	else
+		badgeText = badgeSpec.text
+	end
+
 	if entry.lastStatusBadge ~= badgeText then
 		entry.lastStatusBadge = badgeText
 		entry.stateLabel.Text = badgeText
 		entry.stateLabel.TextColor3 = if citizen.interruptReason ~= nil
 				and (act == "SeekingToilet" or act == "SeekingFood")
 			then Color3.fromRGB(255, 110, 110)
+			elseif isDriving then Color3.fromRGB(116, 236, 255)
 			else badgeSpec.color
 	end
 end
